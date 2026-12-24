@@ -1,0 +1,5 @@
+.next
+node_modules
+bun.lock
+.smoke
+next-env.d.ts
