@@ -2,7 +2,7 @@
 
 An animated, multilingual Indian gym companion that talks to you in your language and gets you to show up. Built for the Sarvam AI Year-End Hackathon 2026, Hit the Gym track.
 
-Status: **Phase 2**. Voice conversation in the browser, with memory and gym check-ins stored in Supabase. The UI is a placeholder.
+Status: **Phase 3**. An animated gym bro in a 3D gym. You talk to him by voice, and he gestures and lip-syncs as he replies. Memory and gym check-ins are stored in Supabase.
 
 ## Setup
 
@@ -47,6 +47,7 @@ src/lib/character/       Character system prompt
 src/lib/store/           Supabase access, scoped per profile
 src/lib/memory/          Fact extraction and prompt context
 src/lib/habit/           Timezone-aware dates and streaks
+src/lib/scene/           Three.js gym, character and pose maths
 src/lib/session.ts       Signed anonymous session cookie
 supabase/                CLI config and migrations
 scripts/smoke.ts         Live smoke tests

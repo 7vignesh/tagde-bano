@@ -1,12 +1,14 @@
 import { after } from "next/server";
 import { z } from "zod";
 import { errorResponse, invalidRequest, languageSchema } from "@/lib/api/respond";
+import { parseReplyGesture, type Gesture } from "@/lib/character/gestures";
 import { buildSystemPrompt } from "@/lib/character/system-prompt";
 import { loadSarvamConfig } from "@/lib/config/env";
 import { isValidTimeZone, localDate, summarizeVisits } from "@/lib/habit/dates";
 import { buildMemoryContext } from "@/lib/memory/context";
 import { rememberTurn } from "@/lib/memory/turn";
 import { chat } from "@/lib/sarvam/chat";
+import { SarvamError } from "@/lib/sarvam/errors";
 import { ensureSession, setSessionCookie } from "@/lib/session-http";
 import { tryLoadStore } from "@/lib/store/context";
 import type { ProfileState } from "@/lib/store/supabase";
@@ -69,11 +71,19 @@ export async function POST(request: Request): Promise<Response> {
     : buildSystemPrompt(language);
 
   let reply: string;
+  let gesture: Gesture;
   try {
-    reply = (await chat(sarvam, { language, messages, system }, { signal: request.signal })).reply;
+    const raw = (await chat(sarvam, { language, messages, system }, { signal: request.signal }))
+      .reply;
+    ({ gesture, text: reply } = parseReplyGesture(raw));
   } catch (e) {
     return errorResponse(e);
   }
+  // A tag-only reply has nothing to say, which the client cannot speak.
+  if (!reply)
+    return errorResponse(
+      new SarvamError({ service: "chat", kind: "invalid_response", message: "Empty reply." }),
+    );
 
   if (ctx && session && state) {
     const turnState = state;
@@ -90,6 +100,6 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
-  const response = Response.json({ reply });
+  const response = Response.json({ reply, gesture });
   return session?.newToken ? setSessionCookie(response, session.newToken) : response;
 }

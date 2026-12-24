@@ -37,7 +37,33 @@ describe("POST /api/chat", () => {
       json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] }),
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ reply: "Chal bhai" });
+    expect(await res.json()).toEqual({ reply: "Chal bhai", gesture: "talk" });
+  });
+
+  it("strips the gesture tag so it is never spoken, and returns it separately", async () => {
+    upstream.mockResolvedValue(
+      jsonResponse({ choices: [{ message: { content: "[flex] Dekh bhai, pump!" } }] }),
+    );
+    const res = await chatRoute(
+      json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] }),
+    );
+    expect(await res.json()).toEqual({ reply: "Dekh bhai, pump!", gesture: "flex" });
+  });
+
+  it("asks the model for a gesture tag", async () => {
+    upstream.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "Haan" } }] }));
+    await chatRoute(json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] }));
+    const system = JSON.parse(upstream.mock.calls[0][1].body).messages[0].content;
+    expect(system).toContain("[squat]");
+  });
+
+  it("treats a tag-only reply as an invalid response instead of speaking nothing", async () => {
+    upstream.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "[cheer]" } }] }));
+    const res = await chatRoute(
+      json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] }),
+    );
+    expect(res.status).toBe(502);
+    expect((await res.json()).error.kind).toBe("invalid_response");
   });
 
   it.each([

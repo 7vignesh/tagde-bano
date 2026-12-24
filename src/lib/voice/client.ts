@@ -1,3 +1,4 @@
+import { isGesture, type Gesture } from "@/lib/character/gestures";
 import type { LanguageCode } from "@/lib/sarvam/languages";
 
 export interface ChatTurn {
@@ -32,7 +33,7 @@ export async function askCharacter(
   messages: ChatTurn[],
   language: LanguageCode,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<{ reply: string; gesture: Gesture }> {
   const res = await ensureOk(
     await fetch("/api/chat", {
       method: "POST",
@@ -41,7 +42,8 @@ export async function askCharacter(
       signal,
     }),
   );
-  return (await res.json()).reply as string;
+  const body = await res.json();
+  return { reply: body.reply as string, gesture: isGesture(body.gesture) ? body.gesture : "talk" };
 }
 
 export async function speak(

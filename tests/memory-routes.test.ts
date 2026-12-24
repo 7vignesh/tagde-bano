@@ -122,6 +122,21 @@ describe("POST /api/chat with memory", () => {
     expect(system).toContain("Gym check-ins");
   });
 
+  it("passes the tag-free reply to memory extraction", async () => {
+    route = (url) =>
+      url.hostname === "api.sarvam.ai"
+        ? jsonResponse({ choices: [{ message: { content: "[cheer] Shabaash bhai!" } }] })
+        : url.search.includes("select=")
+          ? jsonResponse([state])
+          : new Response(null, { status: 204 });
+    await chatRoute(req("POST", chatBody, cookieFor(ME)));
+    await Promise.all(pending);
+    const extraction = calls.filter((c) => c.url.includes("api.sarvam.ai"))[1];
+    const transcript = JSON.parse(extraction.init.body as string).messages[1].content;
+    expect(transcript).toContain("Character: Shabaash bhai!");
+    expect(transcript).not.toContain("[cheer]");
+  });
+
   it("runs extraction after the reply", async () => {
     await chatRoute(req("POST", chatBody, cookieFor(ME)));
     await Promise.all(pending);
@@ -135,7 +150,7 @@ describe("POST /api/chat with memory", () => {
         : new Response("down", { status: 503 });
     const res = await chatRoute(req("POST", chatBody, cookieFor(ME)));
     await Promise.all(pending);
-    expect(await res.json()).toEqual({ reply: "Chal bhai" });
+    expect(await res.json()).toEqual({ reply: "Chal bhai", gesture: "talk" });
     expect(calls.filter((c) => c.url.includes("api.sarvam.ai"))).toHaveLength(1);
   });
 

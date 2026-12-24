@@ -24,3 +24,11 @@ Verified against https://docs.sarvam.ai on the day Phase 0 was written.
 - **Visits:** one row per user per local calendar date (primary key), so duplicates are impossible. The date comes from the browser's IANA timezone, with `Asia/Kolkata` as the fallback.
 - **Forget me:** deletes the profile. Memories and visits cascade, then the cookie is cleared.
 - **No database, still talks:** without the Supabase env vars, or when the database is down, chat works as in Phase 1 with no memory.
+
+## Phase 3: gym and character
+
+- **Rendering:** plain `three` (no React Three Fiber, no model files). The gym and character are built from primitives in `src/lib/scene/gym-scene.ts`, so there are no assets to download. The module loads with a dynamic import after first paint.
+- **Animation:** pose maths is pure and tested (`src/lib/scene/poses.ts`). The character's pose follows the conversation state (idle, listening, thinking, speaking). While speaking it adds a gesture, with frame-rate independent blending between poses.
+- **Gestures:** the chat model starts each reply with one tag from a fixed list (`[flex]`, `[squat]`, `[cheer]` and others). The server strips the tag so it is never spoken, shown or passed to memory extraction, and returns it as `gesture`. Unknown or missing tags fall back to `talk`. A reply that is only a tag counts as invalid.
+- **Lip-sync:** a Web Audio analyser reads the loudness of the speech audio and drives the mouth. Without Web Audio, playback still works and the mouth stays closed.
+- **Fallbacks:** without WebGL the controls still work over a plain background. `prefers-reduced-motion` freezes the looping animation and keeps the poses.
