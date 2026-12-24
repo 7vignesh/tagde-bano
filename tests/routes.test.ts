@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as transcribeRoute } from "@/app/api/transcribe/route";
+import { POST as chatRoute } from "@/app/api/chat/route";
+import { POST as speakRoute } from "@/app/api/speak/route";
+import { FAKE_KEY, jsonResponse } from "./helpers";
+
+const json = (body: unknown) =>
+  new Request("http://x/api", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+function audioForm(fields: Record<string, string> = { language: "hi-IN" }, bytes = 10) {
+  const form = new FormData();
+  form.append("audio", new File([new Uint8Array(bytes)], "a.webm", { type: "audio/webm" }));
+  for (const [k, v] of Object.entries(fields)) form.append(k, v);
+  return new Request("http://x/api/transcribe", { method: "POST", body: form });
+}
+
+let upstream: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  vi.stubEnv("SARVAM_API_KEY", FAKE_KEY);
+  upstream = vi.fn();
+  vi.stubGlobal("fetch", upstream);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe("POST /api/chat", () => {
+  it("returns the reply", async () => {
+    upstream.mockResolvedValue(jsonResponse({ choices: [{ message: { content: "Chal bhai" } }] }));
+    const res = await chatRoute(
+      json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] }),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ reply: "Chal bhai" });
+  });
+
+  it.each([
+    ["bad language", { language: "xx", messages: [{ role: "user", content: "hi" }] }],
+    ["no messages", { language: "hi-IN", messages: [] }],
+    [
+      "ends with assistant",
+      { language: "hi-IN", messages: [{ role: "assistant", content: "hi" }] },
+    ],
+    ["system role", { language: "hi-IN", messages: [{ role: "system", content: "hi" }] }],
+    ["too long", { language: "hi-IN", messages: [{ role: "user", content: "a".repeat(1001) }] }],
+  ])("rejects invalid input without calling Sarvam: %s", async (_n, body) => {
+    const res = await chatRoute(json(body));
+    expect(res.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-JSON body", async () => {
+    const res = await chatRoute(new Request("http://x", { method: "POST", body: "nope" }));
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("POST /api/speak", () => {
+  it("returns WAV bytes", async () => {
+    const wav = Buffer.from("RIFFxxxxWAVE").toString("base64");
+    upstream.mockResolvedValue(jsonResponse({ audios: [wav] }));
+    const res = await speakRoute(json({ text: "chalo", language: "hi-IN" }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("audio/wav");
+    expect(Buffer.from(await res.arrayBuffer()).toString()).toBe("RIFFxxxxWAVE");
+  });
+
+  it("rejects empty text", async () => {
+    const res = await speakRoute(json({ text: "  ", language: "hi-IN" }));
+    expect(res.status).toBe(400);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/transcribe", () => {
+  it("returns the transcript", async () => {
+    upstream.mockResolvedValue(jsonResponse({ transcript: "gym chalo", language_code: "hi-IN" }));
+    const res = await transcribeRoute(audioForm());
+    expect(await res.json()).toEqual({ transcript: "gym chalo", languageCode: "hi-IN" });
+    const sent = upstream.mock.calls[0][1].body as FormData;
+    expect((sent.get("file") as File).name).toBe("a.webm");
+  });
+
+  it("rejects missing audio, bad language and oversized audio", async () => {
+    const noAudio = new FormData();
+    noAudio.append("language", "hi-IN");
+    const r1 = await transcribeRoute(new Request("http://x", { method: "POST", body: noAudio }));
+    const r2 = await transcribeRoute(audioForm({ language: "xx" }));
+    const r3 = await transcribeRoute(audioForm({ language: "hi-IN" }, 5 * 1024 * 1024 + 1));
+    expect([r1.status, r2.status, r3.status]).toEqual([400, 400, 400]);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-form body", async () => {
+    const res = await transcribeRoute(json({}));
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("route error mapping", () => {
+  it("hides upstream detail and the key on auth failure", async () => {
+    upstream.mockResolvedValue(
+      jsonResponse(
+        { error: { message: `bad key ${FAKE_KEY}`, code: "invalid_api_key_error" } },
+        403,
+      ),
+    );
+    const res = await chatRoute(
+      json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] }),
+    );
+    const text = await res.text();
+    expect(res.status).toBe(502);
+    expect(text).not.toContain(FAKE_KEY);
+    expect(text).not.toContain("bad key");
+    expect(JSON.parse(text).error.kind).toBe("auth");
+  });
+
+  it("passes rate limits through as 429", async () => {
+    upstream.mockResolvedValue(jsonResponse({ error: { message: "slow" } }, 429));
+    const res = await speakRoute(json({ text: "x", language: "hi-IN" }));
+    expect(res.status).toBe(429);
+  });
+
+  it("reports a missing server key without leaking config", async () => {
+    vi.stubEnv("SARVAM_API_KEY", "");
+    const res = await chatRoute(
+      json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] }),
+    );
+    expect(res.status).toBe(500);
+    expect(JSON.parse(await res.text()).error.kind).toBe("missing_credentials");
+  });
+});
