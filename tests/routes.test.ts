@@ -21,6 +21,7 @@ function audioForm(fields: Record<string, string> = { language: "hi-IN" }, bytes
 let upstream: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.stubEnv("SARVAM_API_KEY", FAKE_KEY);
+  vi.stubEnv("SUPABASE_URL", "");
   upstream = vi.fn();
   vi.stubGlobal("fetch", upstream);
 });

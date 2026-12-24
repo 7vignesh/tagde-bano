@@ -14,6 +14,8 @@ export interface ChatInput {
   /** Conversation so far, ending with a user message. */
   messages: ChatMessage[];
   language: LanguageCode;
+  /** Replaces the default persona prompt for this request. */
+  system?: string;
   /** Defaults to 200: replies are meant to be one or two spoken sentences. */
   maxTokens?: number;
   temperature?: number;
@@ -53,7 +55,10 @@ export async function chat(
 ): Promise<ChatResult> {
   const body = {
     model: config.chatModel,
-    messages: [{ role: "system", content: buildSystemPrompt(input.language) }, ...input.messages],
+    messages: [
+      { role: "system", content: input.system ?? buildSystemPrompt(input.language) },
+      ...input.messages,
+    ],
     max_tokens: input.maxTokens ?? 200,
     temperature: input.temperature ?? 0.8,
     stream: false,

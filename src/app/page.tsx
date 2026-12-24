@@ -6,7 +6,7 @@ export default function Home() {
       <h1 className="text-4xl font-bold">Tagde Bano</h1>
       <p className="text-lg">Your gym bro who makes sure you show up.</p>
       <VoiceChat />
-      <p className="text-sm opacity-70">Development status: Phase 1, voice loop.</p>
+      <p className="text-sm opacity-70">Development status: Phase 2, memory and check-ins.</p>
     </main>
   );
 }

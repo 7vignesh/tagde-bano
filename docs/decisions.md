@@ -12,3 +12,15 @@ Verified against https://docs.sarvam.ai on the day Phase 0 was written.
 - **Privacy:** user audio and text are never logged. Errors carry status, kind and request ID only.
 - **Model unavailable:** surfaced as `model_unavailable` with the upstream message. No silent fallback to another model or provider.
 - **Fetch:** native fetch, no Sarvam SDK.
+
+## Phase 2: memory
+
+- **Storage:** hosted Supabase project `sarvam`, schema in `supabase/migrations`. Only the Next.js server talks to it, via the Data API with the secret key on the `apikey` header (`sb_secret_` keys are not JWTs, so no Bearer header).
+- **Isolation:** the secret key bypasses RLS. RLS is on with no policies and `anon`/`authenticated` have no grants, so the public API exposes nothing. In the server, `src/lib/store/supabase.ts` adds the caller's profile filter to every read, update and delete and stamps it on every insert. Ids must be UUIDs, so filters cannot be injected.
+- **Identity:** no login. A random UUID in an HttpOnly, SameSite=Lax cookie (Secure in production), signed with HMAC-SHA256 using `SESSION_SECRET`. A forged or tampered cookie is ignored and a fresh profile starts.
+- **Limitation:** memory belongs to one browser. Clearing cookies, private windows or another device start fresh, and there is no recovery. Accounts could fix this later.
+- **Extraction:** after each reply, Next.js `after()` makes one extra chat call that returns up to 3 facts and whether the user went to the gym today or yesterday. It is best-effort and adds no latency to the reply. It doubles chat calls.
+- **Health data:** facts about injuries, illness, medication and similar are stored only if the user ticks the opt-in. The model's label is backed up by a keyword check. Turning consent off deletes stored health facts.
+- **Visits:** one row per user per local calendar date (primary key), so duplicates are impossible. The date comes from the browser's IANA timezone, with `Asia/Kolkata` as the fallback.
+- **Forget me:** deletes the profile. Memories and visits cascade, then the cookie is cleared.
+- **No database, still talks:** without the Supabase env vars, or when the database is down, chat works as in Phase 1 with no memory.

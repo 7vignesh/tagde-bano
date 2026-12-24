@@ -2,7 +2,7 @@
 
 An animated, multilingual Indian gym companion that talks to you in your language and gets you to show up. Built for the Sarvam AI Year-End Hackathon 2026, Hit the Gym track.
 
-Status: **Phase 0**. Only the Sarvam integration and tooling exist. The UI is a placeholder.
+Status: **Phase 2**. Voice conversation in the browser, with memory and gym check-ins stored in Supabase. The UI is a placeholder.
 
 ## Setup
 
@@ -14,7 +14,13 @@ copy .env.example .env.local   # then add SARVAM_API_KEY to .env.local
 bun run dev
 ```
 
-The build and unit tests need no API key.
+The build and unit tests need no API key. Without the Supabase variables the app still talks, without memory.
+
+### Memory (Supabase)
+
+Set `SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `SESSION_SECRET` in `.env.local` (see `.env.example`). The schema is in `supabase/migrations`. Apply it with `bunx supabase db push --remote` after `bunx supabase login` and `bunx supabase link`.
+
+Memory is tied to one browser through a signed cookie. Clearing cookies or switching devices starts fresh. Users can view what is remembered, opt in to health details, and delete everything with "Forget me".
 
 ## Commands
 
@@ -38,6 +44,11 @@ src/app/                 Next.js App Router (placeholder screen)
 src/lib/config/env.ts    Server-only env validation (zod)
 src/lib/sarvam/          stt.ts, chat.ts, tts.ts, shared http.ts and errors.ts
 src/lib/character/       Character system prompt
+src/lib/store/           Supabase access, scoped per profile
+src/lib/memory/          Fact extraction and prompt context
+src/lib/habit/           Timezone-aware dates and streaks
+src/lib/session.ts       Signed anonymous session cookie
+supabase/                CLI config and migrations
 scripts/smoke.ts         Live smoke tests
 tests/                   Offline unit tests
 docs/                    product, roadmap, decisions

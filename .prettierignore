@@ -3,3 +3,5 @@ node_modules
 bun.lock
 .smoke
 next-env.d.ts
+supabase/config.jsonc
+supabase/.temp

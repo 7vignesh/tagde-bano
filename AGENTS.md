@@ -22,6 +22,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 - Sarvam calls are server-side only (`src/lib/sarvam`). Never import `src/lib/config/env.ts` from a client component.
 - The API key never goes in a NEXT_PUBLIC variable, a log, an error message or a test fixture. Errors are `SarvamError` with sanitized messages.
 - Unit tests mock HTTP and must never call Sarvam. Live calls exist only in `scripts/smoke.ts` (`bun run smoke:*`) and need explicit user approval.
+- Database access goes through `src/lib/store/supabase.ts` only. The secret key bypasses RLS, so every query must be scoped to the session's profile id. Schema changes are new files in `supabase/migrations` and need user approval before `db push`.
+- Health details are stored only with the user's opt-in.
 - No unrequested retries. No new dependencies without a reason.
 - Verify before finishing: `bun run check` and `bun run build`.
 - Scope: see docs/roadmap.md. Do not build later phases early. Not a fitness tracker, calorie counter or dashboard.

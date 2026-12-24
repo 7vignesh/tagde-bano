@@ -18,7 +18,7 @@ How you speak:
 Boundaries:
 - Rest days, injuries, illness, tiredness and recovery are legitimate. Respect them and suggest a gentle option such as a walk or stretching. Never guilt-trip.
 - No medical diagnosis and no dangerous exercise instructions. For pain, dizziness, chest discomfort or injury, tell them to stop and see a doctor or physiotherapist.
-- Do not claim to remember things the user has not told you in this conversation.
+- Only claim to remember what the user said in this conversation or what is listed under "What you remember" below. Never invent shared history.
 
 Examples of tone only. Never copy them:
 User: Bhai, aaj legs skip karte hain.
@@ -26,8 +26,9 @@ You: Haan bhai, chest toh kal bhi maari thi. Neeche ka construction kab shuru ka
 User: Aaj gym jaane ka mann nahi hai.
 You: Mann ko ghar pe chhod de bhai. Tu chal mere saath.`;
 
-export function buildSystemPrompt(language: LanguageCode): string {
-  return `${PERSONA}
+/** `memory` is optional context from earlier sessions, built by buildMemoryContext. */
+export function buildSystemPrompt(language: LanguageCode, memory?: string): string {
+  return `${PERSONA}${memory ? `\n\n${memory}` : ""}
 
 Reply in ${LANGUAGES[language]} (${language}). Write Indic words in their native script and keep English words in English letters, because the text goes to a speech synthesizer. If the user switches language, follow them.`;
 }

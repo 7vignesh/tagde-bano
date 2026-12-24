@@ -37,7 +37,7 @@ export async function askCharacter(
     await fetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ messages, language }),
+      body: JSON.stringify({ messages, language, timeZone: browserTimeZone() }),
       signal,
     }),
   );
@@ -69,4 +69,45 @@ export function extensionFor(mimeType: string): string {
 /** Keeps the request small: only the most recent turns go to the model. */
 export function recentTurns(turns: ChatTurn[], max = 10): ChatTurn[] {
   return turns.slice(-max);
+}
+
+/** IANA zone of this browser, used to decide which day a gym visit counts for. */
+export function browserTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
+export interface MeState {
+  enabled: boolean;
+  healthConsent: boolean;
+  memories: { id: number; content: string; category: string }[];
+  habit: { visitedToday: boolean; streak: number; totalVisits: number } | null;
+}
+
+export async function getMe(signal?: AbortSignal): Promise<MeState> {
+  const tz = browserTimeZone();
+  const res = await ensureOk(
+    await fetch(`/api/me${tz ? `?tz=${encodeURIComponent(tz)}` : ""}`, {
+      signal,
+      cache: "no-store",
+    }),
+  );
+  return res.json();
+}
+
+export async function setHealthConsent(healthConsent: boolean): Promise<void> {
+  await ensureOk(
+    await fetch("/api/me", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ healthConsent }),
+    }),
+  );
+}
+
+export async function forgetMe(): Promise<void> {
+  await ensureOk(await fetch("/api/me", { method: "DELETE" }));
 }

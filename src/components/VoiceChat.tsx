@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MemoryPanel } from "@/components/MemoryPanel";
 import { LANGUAGES, type LanguageCode } from "@/lib/sarvam/languages";
 import {
   askCharacter,
+  getMe,
   recentTurns,
   speak,
   transcribeAudio,
   type ChatTurn,
+  type MeState,
 } from "@/lib/voice/client";
 
 type Phase = "idle" | "recording" | "thinking" | "speaking";
@@ -28,6 +31,19 @@ export function VoiceChat() {
   const abort = useRef<AbortController>(undefined);
   const audioEl = useRef<HTMLAudioElement>(undefined);
   const audioUrl = useRef<string>(undefined);
+  const [me, setMe] = useState<MeState>();
+
+  const refreshMe = useCallback(
+    () =>
+      getMe()
+        .then(setMe)
+        .catch(() => setMe(undefined)),
+    [],
+  );
+
+  useEffect(() => {
+    void refreshMe();
+  }, [refreshMe]);
 
   function stopPlayback() {
     audioEl.current?.pause();
@@ -94,6 +110,8 @@ export function VoiceChat() {
       setTurns([...history, { role: "assistant", content: reply }]);
       const wav = await speak(reply, language, signal);
       await play(wav, signal);
+      // Memory is written server-side after the reply, so refresh once playback ends.
+      void refreshMe();
     } catch (e) {
       if (!signal.aborted) setError(e instanceof Error ? e.message : "Something went wrong.");
     } finally {
@@ -168,6 +186,7 @@ export function VoiceChat() {
           {error}
         </p>
       )}
+      {me && <MemoryPanel me={me} onChange={refreshMe} />}
       {last && (
         <p className="text-center text-lg" aria-live="polite">
           {last.content}
