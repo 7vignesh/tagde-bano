@@ -34,8 +34,13 @@ export async function transcribe(
   input: TranscribeInput,
   options: RequestOptions = {},
 ): Promise<TranscribeResult> {
+  // Sarvam rejects MIME parameters such as "audio/webm;codecs=opus" (what
+  // browsers record) with HTTP 400, so send only the base type.
+  const baseType = input.audio.type.split(";")[0].trim();
+  const audio =
+    baseType === input.audio.type ? input.audio : new Blob([input.audio], { type: baseType });
   const form = new FormData();
-  form.append("file", input.audio, input.filename ?? "audio.wav");
+  form.append("file", audio, input.filename ?? "audio.wav");
   form.append("model", config.sttModel);
   form.append("mode", input.mode ?? "codemix");
   form.append("language_code", input.language ?? "unknown");

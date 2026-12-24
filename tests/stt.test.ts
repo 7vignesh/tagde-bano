@@ -35,6 +35,16 @@ describe("transcribe", () => {
     expect(r.languageCode).toBeNull();
   });
 
+  it("strips MIME parameters from browser recordings (Sarvam rejects them)", async () => {
+    const { fetch, calls } = mockFetch(() => jsonResponse({ transcript: "ok" }));
+    const webm = new Blob([new Uint8Array([1, 2, 3])], { type: "audio/webm;codecs=opus" });
+    await transcribe(config, { audio: webm, filename: "a.webm" }, { fetch });
+    const file = (calls[0].init.body as FormData).get("file") as File;
+    expect(file.type).toBe("audio/webm");
+    expect(file.name).toBe("a.webm");
+    expect(file.size).toBe(3);
+  });
+
   it("rejects a malformed response", async () => {
     const { fetch } = mockFetch(() => jsonResponse({ text: "wrong field" }));
     await expect(transcribe(config, { audio }, { fetch })).rejects.toMatchObject({
