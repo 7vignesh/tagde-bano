@@ -11,6 +11,11 @@ export interface StageState {
   readLevel: () => number;
 }
 
+/** Element whose top edge marks where the bottom controls begin. */
+export const STAGE_OCCLUDER_ID = "stage-occluder";
+/** Element whose bottom edge marks where the header ends. */
+export const STAGE_HEADER_ID = "stage-header";
+
 let webglCache: boolean | undefined;
 function webglAvailable(): boolean {
   if (webglCache !== undefined) return webglCache;
@@ -50,10 +55,27 @@ export function GymStage({ state }: { state: StageState }) {
       .then(({ createGymScene }) => {
         if (disposed) return;
         const scene = createGymScene(canvas, reduced);
-        const fit = () => scene.resize(canvas.clientWidth, canvas.clientHeight);
+        // Frame the character above whatever the controls cover, as they grow and shrink.
+        const fit = () => {
+          const rect = canvas.getBoundingClientRect();
+          const occluder = document.getElementById(STAGE_OCCLUDER_ID);
+          const top = occluder?.getBoundingClientRect().top ?? rect.bottom;
+          const header = document.getElementById(STAGE_HEADER_ID);
+          const headerBottom = header?.getBoundingClientRect().bottom ?? rect.top;
+          scene.resize(
+            rect.width,
+            rect.height,
+            Math.max(0, rect.bottom - top),
+            Math.max(0, headerBottom - rect.top),
+          );
+        };
         fit();
         const observer = new ResizeObserver(fit);
         observer.observe(canvas);
+        const occluder = document.getElementById(STAGE_OCCLUDER_ID);
+        if (occluder) observer.observe(occluder);
+        const header = document.getElementById(STAGE_HEADER_ID);
+        if (header) observer.observe(header);
         let raf = 0;
         const feed = () => {
           const s = stateRef.current;

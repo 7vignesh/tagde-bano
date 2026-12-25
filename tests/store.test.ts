@@ -125,6 +125,7 @@ describe("store requests", () => {
       healthConsent: true,
       memories: [{ id: 1, content: "Gym at 7am", category: "general" }],
       visitDates: ["2026-12-25"],
+      plans: [],
     });
     const bad = mockFetch(() => jsonResponse([{ nope: 1 }]));
     await expect(createStore(config, bad.fetch).loadState(ME)).rejects.toBeInstanceOf(StoreError);
@@ -147,5 +148,81 @@ describe("store requests", () => {
     await expect(createStore(config, fetch).clearMemories(ME)).rejects.toThrow(
       "Could not reach the database.",
     );
+  });
+});
+
+describe("plans", () => {
+  it("reschedules by upserting on (profile_id, plan_date), scoped to the caller", async () => {
+    const { fetch, calls } = mockFetch(empty);
+    await createStore(config, fetch).setPlan(ME, {
+      date: "2026-12-26",
+      kind: "workout",
+      focus: "Legs",
+      time: "19:00",
+    });
+    const u = urlOf(calls[0]);
+    expect(u.pathname).toBe("/rest/v1/daily_plans");
+    expect(u.searchParams.get("on_conflict")).toBe("profile_id,plan_date");
+    expect((calls[0].init.headers as Record<string, string>).prefer).toContain("merge-duplicates");
+    expect(JSON.parse(calls[0].init.body as string)[0]).toMatchObject({
+      profile_id: ME,
+      plan_date: "2026-12-26",
+      kind: "workout",
+      focus: "Legs",
+      plan_time: "19:00",
+    });
+  });
+
+  it("a rest day clears focus and time so the database check holds", async () => {
+    const { fetch, calls } = mockFetch(empty);
+    await createStore(config, fetch).setPlan(ME, {
+      date: "2026-12-26",
+      kind: "rest",
+      focus: "Legs",
+      time: "19:00",
+    });
+    expect(JSON.parse(calls[0].init.body as string)[0]).toMatchObject({
+      kind: "rest",
+      focus: null,
+      plan_time: null,
+    });
+  });
+
+  it("clearing a plan or undoing a visit deletes only the caller's row for that date", async () => {
+    const { fetch, calls } = mockFetch(empty);
+    const store = createStore(config, fetch);
+    await store.clearPlan(ME, "2026-12-26");
+    await store.removeVisit(ME, "2026-12-25");
+    expect(calls.map((c) => [c.init.method, urlOf(c).pathname])).toEqual([
+      ["DELETE", "/rest/v1/daily_plans"],
+      ["DELETE", "/rest/v1/gym_visits"],
+    ]);
+    expect(urlOf(calls[0]).searchParams.get("profile_id")).toBe(`eq.${ME}`);
+    expect(urlOf(calls[0]).searchParams.get("plan_date")).toBe("eq.2026-12-26");
+    expect(urlOf(calls[1]).searchParams.get("profile_id")).toBe(`eq.${ME}`);
+    expect(urlOf(calls[1]).searchParams.get("visit_date")).toBe("eq.2026-12-25");
+  });
+
+  it("loads plans with the state and trims Postgres seconds", async () => {
+    const { fetch, calls } = mockFetch(() =>
+      jsonResponse([
+        {
+          timezone: "Asia/Kolkata",
+          health_consent: false,
+          memories: [],
+          gym_visits: [],
+          daily_plans: [
+            { plan_date: "2026-12-26", kind: "workout", focus: "Legs", plan_time: "19:00:00" },
+            { plan_date: "2026-12-27", kind: "rest", focus: null, plan_time: null },
+          ],
+        },
+      ]),
+    );
+    const state = await createStore(config, fetch).loadState(ME);
+    expect(state?.plans).toEqual([
+      { date: "2026-12-26", kind: "workout", focus: "Legs", time: "19:00" },
+      { date: "2026-12-27", kind: "rest", focus: null, time: null },
+    ]);
+    expect(urlOf(calls[0]).searchParams.get("select")).toContain("daily_plans(");
   });
 });

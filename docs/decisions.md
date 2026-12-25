@@ -47,3 +47,14 @@ Verified against https://docs.sarvam.ai on the day Phase 0 was written.
 - **Parallel memory lookup:** the profile upsert and the memory load run at the same time. They were about 0.6 to 1.0 s of waiting before the chat call.
 - **Reliability:** if the stream fails before any speech (HTTP error, error event, malformed or early end), the client silently uses the verified `/api/chat` + `/api/speak` path, so nothing is heard twice. A failure after speech has started shows an error instead of repeating. Interrupting cancels the stream and any queued sentence.
 - **Measured (release mic to speech starting, live Sarvam and Supabase, Chrome with GPU):** before, 2.6 / 3.0 / 3.9 s. After, 1.35 / 1.49 / 1.67 / 1.79 / 2.25 s, plus one run at 4.3 s before the memory change. Most remaining time is STT (about 0.4 to 0.6 s) and the first sentence's TTS (about 0.4 to 0.7 s).
+
+## Phase 6: daily commitments and polish
+
+- **Why come back:** each day has a small promise (workout with optional focus and time, or a planned rest day). On the next visit he follows up on it first. A visit is logged by tapping a button, so streaks no longer depend on the model reading the chat. Saying "I went" in chat still works.
+- **Table:** `daily_plans` (migration `20261225205741`), one row per profile per local date. Rescheduling overwrites it. Rest days carry no focus or time (database check). Same access model as Phase 2: RLS with no policies, no anon grants, server-only, scoped by profile ID, and deleted with the profile.
+- **No penalty for rest:** planned rest days count towards the streak. A streak still needs at least one real visit. A missed plan shows as a neutral grey dot, and he brings it up once, kindly, then helps set a smaller plan.
+- **Date rules:** plans for today up to 6 days ahead. Check-ins and undo for today or yesterday only. All dates use the browser's IANA timezone, and the server validates them.
+- **Calendar:** "Remind me" builds an .ics file in the browser (with a 30-minute alarm for timed plans). Nothing is sent anywhere, and no push notifications or accounts are needed.
+- **Check-in reward:** a local cheer and line, with no API call.
+- **Face:** expressions are pure and tested (`src/lib/scene/face.ts`): brows with tilt, eyelids with natural blinks, gaze, and a ribbon mouth that smiles, frowns and shows teeth. Each gesture and mood has its own expression. Reduced motion turns off blinks and eye darts.
+- **Framing:** the camera uses a view offset so the character sits in the free area between header and controls, and it adapts as they resize (`src/lib/scene/framing.ts`, tested).

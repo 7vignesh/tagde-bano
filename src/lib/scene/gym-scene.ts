@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import type { Gesture } from "@/lib/character/gestures";
+import { FOV_DEG, frameCharacter } from "./framing";
+import { NEUTRAL_FACE, blendFace, browAngle, targetFace, type Face } from "./face";
 import { NEUTRAL, blendPose, targetPose, type Mood, type Pose } from "./poses";
 
 /**
@@ -16,7 +18,8 @@ export interface SceneInput {
 
 export interface GymScene {
   update(input: SceneInput): void;
-  resize(width: number, height: number): void;
+  /** `coveredBottom`: pixels at the bottom hidden by controls; the character is framed above them. */
+  resize(width: number, height: number, coveredBottom?: number, coveredTop?: number): void;
   dispose(): void;
 }
 
@@ -193,13 +196,35 @@ interface Rig {
   hips: THREE.Group;
   torso: THREE.Group;
   head: THREE.Group;
-  mouth: THREE.Mesh;
-  brows: THREE.Mesh[];
+  face: FaceRig;
   shoulders: { left: THREE.Group; right: THREE.Group };
   elbows: { left: THREE.Group; right: THREE.Group };
   hipsJ: { left: THREE.Group; right: THREE.Group };
   knees: { left: THREE.Group; right: THREE.Group };
 }
+
+interface FaceRig {
+  brows: THREE.Group[];
+  /** Upper eyelids (skin-coloured caps), scaled down to close. */
+  lids: THREE.Mesh[];
+  pupils: THREE.Mesh[];
+  mouth: THREE.Mesh;
+  /** Lower lip line, bent by smile. */
+  mouthGeo: THREE.BufferGeometry;
+  mouthBase: Float32Array;
+  teeth: THREE.Mesh;
+  teethGeo: THREE.BufferGeometry;
+  teethBase: Float32Array;
+}
+
+/** Mouth: a flat ribbon whose vertices are bent into a smile or frown per frame. */
+const MOUTH_W = 0.15;
+/** Eye centre offset from the midline, and eye radius. Cartoon-sized so they read on a phone. */
+const EYE_X = 0.092;
+const EYE_R = 0.052;
+const MOUTH_Y = 0.105;
+const TEETH_H = 0.011;
+const MOUTH_SEGMENTS = 12;
 
 /** Chunky cartoon gym bro. Pivots sit at joints so poses are plain rotations. */
 function buildCharacter(): Rig {
@@ -238,9 +263,9 @@ function buildCharacter(): Rig {
   traps.position.y = 0.72;
   torso.add(traps);
   // Gold chain.
-  const chain = mesh(new THREE.TorusGeometry(0.15, 0.015, 8, 24), mat(0xffc107, 0.2, 1));
-  chain.position.set(0, 0.7, 0.13);
-  chain.rotation.x = 1.2;
+  const chain = mesh(new THREE.TorusGeometry(0.135, 0.02, 10, 40), mat(0xffc107, 0.25, 1));
+  chain.position.set(0, 0.79, 0.025);
+  chain.rotation.x = Math.PI / 2 - 0.35;
   torso.add(chain);
 
   const neck = mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.14, 12), skin);
@@ -254,24 +279,21 @@ function buildCharacter(): Rig {
   skull.scale.set(0.95, 1.08, 0.98);
   skull.position.y = 0.2;
   head.add(skull);
-  const jaw = mesh(new THREE.SphereGeometry(0.2, 20, 14), skin);
-  jaw.scale.set(0.95, 0.55, 0.85);
+  const jaw = mesh(new THREE.SphereGeometry(0.2, 40, 24), skin);
+  jaw.scale.set(0.97, 0.52, 0.88);
   jaw.position.set(0, 0.08, 0.03);
   head.add(jaw);
-  const beard = mesh(new THREE.SphereGeometry(0.19, 18, 12), hair);
-  beard.scale.set(0.95, 0.45, 0.85);
-  beard.position.set(0, 0.03, 0.04);
-  head.add(beard);
   const hairTop = mesh(
-    new THREE.SphereGeometry(0.245, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2.3),
+    new THREE.SphereGeometry(0.245, 40, 16, 0, Math.PI * 2, 0, Math.PI / 2.8),
     hair,
   );
   hairTop.position.y = 0.24;
   hairTop.scale.set(1, 1.05, 1.02);
   head.add(hairTop);
   // Headband.
-  const band = mesh(new THREE.TorusGeometry(0.235, 0.025, 8, 28), mat(0xd32f2f, 0.6));
-  band.position.y = 0.3;
+  const band = mesh(new THREE.TorusGeometry(0.224, 0.024, 12, 48), mat(0xd32f2f, 0.6));
+  band.position.y = 0.352;
+  band.scale.set(1, 1.03, 1);
   band.rotation.x = Math.PI / 2;
   head.add(band);
   for (const s of [-1, 1]) {
@@ -279,26 +301,67 @@ function buildCharacter(): Rig {
     ear.scale.set(0.5, 1, 0.8);
     ear.position.set(s * 0.23, 0.17, 0);
     head.add(ear);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 12, 10), white);
-    eye.position.set(s * 0.085, 0.21, 0.215);
+  }
+  const pupils: THREE.Mesh[] = [];
+  const lids: THREE.Mesh[] = [];
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(EYE_R, 20, 14), white);
+    eye.scale.set(1, 1.1, 0.55);
+    eye.position.set(s * EYE_X, 0.215, 0.214);
     head.add(eye);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), dark);
-    pupil.position.set(s * 0.085, 0.21, 0.245);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 10), dark);
+    pupil.scale.z = 0.5;
+    pupil.position.set(s * EYE_X, 0.215, 0.24);
+    // Catchlight: a tiny white dot keeps the eyes lively.
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 6), white);
+    glint.position.set(0.009, 0.01, 0.012);
+    pupil.add(glint);
     head.add(pupil);
+    pupils.push(pupil);
+    // Upper lid: a skin hemisphere over the eye, pivoting from the top.
+    const lid = new THREE.Mesh(
+      new THREE.SphereGeometry(EYE_R + 0.005, 20, 8, 0, Math.PI * 2, 0, Math.PI / 2),
+      skin,
+    );
+    lid.scale.set(1, 1.15, 0.62);
+    lid.position.set(s * EYE_X, 0.217, 0.214);
+    lid.rotation.x = -0.15;
+    head.add(lid);
+    lids.push(lid);
   }
   const brows = [-1, 1].map((s) => {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.022, 0.02), dark);
-    b.position.set(s * 0.085, 0.27, 0.225);
-    b.rotation.z = s * -0.15;
-    head.add(b);
-    return b;
+    const pivot = new THREE.Group();
+    pivot.position.set(s * EYE_X, 0.29, 0.232);
+    const b = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.08, 4, 8), hair);
+    b.rotation.z = Math.PI / 2;
+    pivot.add(b);
+    head.add(pivot);
+    return pivot;
   });
+  const mouthGeo = new THREE.PlaneGeometry(MOUTH_W, 0.03, MOUTH_SEGMENTS, 1);
+  const mouthBase = new Float32Array(mouthGeo.attributes.position.array);
   const mouth = new THREE.Mesh(
-    new THREE.BoxGeometry(0.11, 0.025, 0.02),
-    new THREE.MeshBasicMaterial({ color: 0x4a1010 }),
+    mouthGeo,
+    new THREE.MeshBasicMaterial({ color: 0x5c1418, side: THREE.DoubleSide }),
   );
-  mouth.position.set(0, 0.1, 0.205);
+  mouth.position.set(0, MOUTH_Y, 0.226);
   head.add(mouth);
+  const teethGeo = new THREE.PlaneGeometry(MOUTH_W * 0.62, TEETH_H, 8, 1);
+  const teethBase = new Float32Array(teethGeo.attributes.position.array);
+  const teeth = new THREE.Mesh(teethGeo, white);
+  teeth.position.set(0, MOUTH_Y, 0.228);
+  head.add(teeth);
+  const face: FaceRig = {
+    brows,
+    lids,
+    pupils,
+    mouth,
+    mouthGeo,
+    mouthBase,
+    teeth,
+    teethGeo,
+    teethBase,
+  };
 
   function arm(side: 1 | -1) {
     const shoulder = new THREE.Group();
@@ -357,8 +420,7 @@ function buildCharacter(): Rig {
     hips,
     torso,
     head,
-    mouth,
-    brows,
+    face,
     shoulders: { left: left.shoulder, right: right.shoulder },
     elbows: { left: left.elbow, right: right.elbow },
     hipsJ: { left: leftLeg.hip, right: rightLeg.hip },
@@ -379,10 +441,63 @@ function applyPose(rig: Rig, p: Pose) {
     rig.hipsJ[s].rotation.x = -p.knee * 0.55;
     rig.knees[s].rotation.x = p.knee;
   }
-  rig.mouth.scale.y = 1 + p.mouth * 3.5;
-  rig.mouth.scale.x = 1 - p.mouth * 0.25;
-  const raise = p.mouth * 0.012;
-  rig.brows.forEach((b) => (b.position.y = 0.27 + raise));
+}
+
+/**
+ * Applies the expression plus lip-sync. `open` (0..1) is the speech level.
+ * The mouth is a ribbon: smile bends its corners up, opening stretches it
+ * vertically, and teeth show on a grin.
+ */
+function applyFace(f: FaceRig, e: Face, open: number) {
+  const sides = [-1, 1] as const;
+  f.brows.forEach((b, i) => {
+    const raise = i === 0 ? e.browL : e.browR;
+    b.position.y = 0.29 + raise * 0.014 + open * 0.006;
+    // Tilt: inner end down for determination, up for worry.
+    b.rotation.z = browAngle(sides[i], e.browTilt);
+  });
+  f.lids.forEach((lid) => {
+    // Closed lids drop over the eye; open lids tuck up out of sight.
+    const closed = Math.min(1, Math.max(0, e.lid));
+    lid.rotation.x = -0.15 - (1 - closed) * 1.25;
+  });
+  f.pupils.forEach((p, i) => {
+    p.position.x = sides[i] * EYE_X + e.gazeX * 0.016;
+    p.position.y = 0.215 + e.gazeY * 0.016;
+  });
+  const opening = Math.min(1, open + e.jaw);
+  const stretch = 1 + Math.max(0, e.smile) * 0.12 - opening * 0.08;
+  // u: -1..1 across the mouth. Smile bends the corners up, a frown bends them down.
+  const curve = (u: number) => e.smile * 0.028 * u * u;
+  const height = (u: number) => 0.004 + opening * 0.045 * (1 - u * u * 0.6);
+  const sag = opening * 0.01;
+
+  const pos = f.mouthGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = f.mouthBase[i * 3];
+    const top = f.mouthBase[i * 3 + 1] > 0;
+    const u = x / (MOUTH_W / 2);
+    pos.setY(i, curve(u) + (top ? height(u) / 2 : -height(u) / 2 - sag));
+    pos.setX(i, x * stretch);
+  }
+  pos.needsUpdate = true;
+
+  // Teeth hang from the upper lip and never take more than half the opening.
+  const showTeeth = e.smile > 0.5 && opening > 0.15;
+  f.teeth.visible = showTeeth;
+  if (showTeeth) {
+    const tp = f.teethGeo.attributes.position;
+    for (let i = 0; i < tp.count; i++) {
+      const x = f.teethBase[i * 3];
+      const top = f.teethBase[i * 3 + 1] > 0;
+      const u = x / (MOUTH_W / 2);
+      const lip = curve(u) + height(u) / 2 - 0.0008;
+      const h = Math.min(TEETH_H, height(u) * 0.5);
+      tp.setY(i, top ? lip : lip - h);
+      tp.setX(i, x * stretch);
+    }
+    tp.needsUpdate = true;
+  }
 }
 
 export function createGymScene(canvas: HTMLCanvasElement, reducedMotion: boolean): GymScene {
@@ -400,7 +515,7 @@ export function createGymScene(canvas: HTMLCanvasElement, reducedMotion: boolean
   scene.background = new THREE.Color(0x1d2028);
   scene.fog = new THREE.Fog(0x1d2028, 7, 14);
 
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 50);
+  const camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 0.1, 50);
   camera.position.set(0, 1.45, 5.2);
   camera.lookAt(0, 0.95, 0);
 
@@ -409,6 +524,8 @@ export function createGymScene(canvas: HTMLCanvasElement, reducedMotion: boolean
   key.position.set(2.5, 5, 3.5);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
+  key.shadow.bias = -0.0004;
+  key.shadow.normalBias = 0.02;
   key.shadow.camera.left = -4;
   key.shadow.camera.right = 4;
   key.shadow.camera.top = 4;
@@ -425,6 +542,7 @@ export function createGymScene(canvas: HTMLCanvasElement, reducedMotion: boolean
 
   let input: SceneInput = { mood: "idle", gesture: "talk", level: 0 };
   let pose: Pose = NEUTRAL;
+  let face: Face = NEUTRAL_FACE;
   let gestureStart = 0;
   let lastGesture: Gesture = input.gesture;
   let lastMood: Mood = input.mood;
@@ -446,6 +564,9 @@ export function createGymScene(canvas: HTMLCanvasElement, reducedMotion: boolean
     const target = targetPose(input.mood, input.gesture, t, input.level);
     pose = reducedMotion ? target : blendPose(pose, target, dt, 9);
     applyPose(rig, pose);
+    // The face uses wall-clock time so blinks keep their rhythm across gestures.
+    face = blendFace(face, targetFace(input.mood, input.gesture, elapsed, reducedMotion), dt);
+    applyFace(rig.face, face, pose.mouth);
     // Keep facing the user, with a slight turn while thinking.
     const turn = input.mood === "thinking" ? 0.25 : 0;
     rig.root.rotation.y += (turn - rig.root.rotation.y) * Math.min(1, dt * 4);
@@ -457,14 +578,20 @@ export function createGymScene(canvas: HTMLCanvasElement, reducedMotion: boolean
     update(next) {
       input = next;
     },
-    resize(width, height) {
+    resize(width, height, coveredBottom = 0, coveredTop = 0) {
       if (width <= 0 || height <= 0) return;
       renderer.setSize(width, height, false);
-      camera.aspect = width / height;
-      // Pull back on narrow screens so the whole character stays in view.
-      const narrow = camera.aspect < 0.8;
-      camera.position.set(0, narrow ? 1.9 : 1.45, narrow ? 6.4 : 5.2);
-      camera.lookAt(0, narrow ? 1.35 : 0.95, 0);
+      const f = frameCharacter(width, height, coveredBottom, coveredTop);
+      // Fog follows the camera, so pulling back for a phone does not wash out the back wall.
+      if (scene.fog instanceof THREE.Fog) {
+        scene.fog.near = f.distance + 3;
+        scene.fog.far = f.distance + 11;
+      }
+      camera.aspect = f.aspect;
+      camera.position.set(...f.position);
+      camera.lookAt(...f.target);
+      if (f.viewOffset) camera.setViewOffset(...f.viewOffset);
+      else camera.clearViewOffset();
       camera.updateProjectionMatrix();
     },
     dispose() {

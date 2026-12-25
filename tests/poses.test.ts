@@ -102,3 +102,12 @@ describe("greeting", () => {
     expect(a.rightElbow).not.toBeCloseTo(b.rightElbow, 2);
   });
 });
+
+describe("squat form", () => {
+  it("keeps the head up while the torso leans", () => {
+    for (const t of [0.5, 1.1, 1.6]) {
+      const p = targetPose("speaking", "squat", t);
+      expect(p.torsoX + p.headX).toBeLessThan(0.1);
+    }
+  });
+});

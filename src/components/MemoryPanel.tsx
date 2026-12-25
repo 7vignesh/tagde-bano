@@ -93,19 +93,3 @@ export function MemoryPanel({ me, onChange }: { me: MeState; onChange: () => Pro
     </details>
   );
 }
-
-/** Small header badge. Shows only once there is something to celebrate. */
-export function StreakBadge({ me }: { me: MeState | undefined }) {
-  const habit = me?.enabled ? me.habit : null;
-  if (!habit || habit.streak < 1) return null;
-  return (
-    <p
-      className="flex items-center gap-1 rounded-full bg-orange-500/90 px-3 py-1 text-sm font-bold text-white shadow"
-      aria-label={`${habit.streak} day streak${habit.visitedToday ? ", trained today" : ""}`}
-    >
-      <span aria-hidden="true">🔥</span>
-      {habit.streak}
-      {habit.visitedToday && <span aria-hidden="true">✓</span>}
-    </p>
-  );
-}

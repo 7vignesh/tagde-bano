@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { StoreConfig } from "@/lib/config/server-env";
+import type { Plan } from "@/lib/habit/plans";
 import type { FetchLike } from "@/lib/sarvam/http";
 
 /**
@@ -25,6 +26,8 @@ export interface ProfileState {
   memories: Memory[];
   /** YYYY-MM-DD, newest first. */
   visitDates: string[];
+  /** Recent and upcoming plans, newest first. */
+  plans: Plan[];
 }
 
 export class StoreError extends Error {
@@ -50,10 +53,22 @@ const stateSchema = z.array(
       z.object({ id: z.number(), content: z.string(), category: z.enum(["general", "health"]) }),
     ),
     gym_visits: z.array(z.object({ visit_date: z.string() })),
+    daily_plans: z
+      .array(
+        z.object({
+          plan_date: z.string(),
+          kind: z.enum(["workout", "rest"]),
+          focus: z.string().nullable(),
+          // Postgres returns "HH:MM:SS".
+          plan_time: z.string().nullable(),
+        }),
+      )
+      .default([]),
   }),
 );
 
-type Table = "profiles" | "memories" | "gym_visits";
+type Table = "profiles" | "memories" | "gym_visits" | "daily_plans";
+const MAX_PLANS_LOADED = 30;
 
 export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
   const doFetch: FetchLike = fetchImpl ?? ((url, init) => fetch(url, init));
@@ -107,9 +122,12 @@ export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
     async loadState(profileId: string): Promise<ProfileState | undefined> {
       const json = await scoped("GET", "profiles", profileId, {
         query: {
-          select: "timezone,health_consent,memories(id,content,category),gym_visits(visit_date)",
+          select:
+            "timezone,health_consent,memories(id,content,category),gym_visits(visit_date),daily_plans(plan_date,kind,focus,plan_time)",
           "memories.order": "created_at.desc",
           "memories.limit": String(MAX_MEMORIES),
+          "daily_plans.order": "plan_date.desc",
+          "daily_plans.limit": String(MAX_PLANS_LOADED),
           "gym_visits.order": "visit_date.desc",
           "gym_visits.limit": String(MAX_VISITS_LOADED),
         },
@@ -123,6 +141,12 @@ export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
         healthConsent: row.health_consent,
         memories: row.memories,
         visitDates: row.gym_visits.map((v) => v.visit_date),
+        plans: row.daily_plans.map((p) => ({
+          date: p.plan_date,
+          kind: p.kind,
+          focus: p.focus,
+          time: p.plan_time ? p.plan_time.slice(0, 5) : null,
+        })),
       };
     },
 
@@ -155,6 +179,33 @@ export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
     },
 
     /** One visit per local date: a second call for the same date is a no-op. */
+    /** Sets the plan for a date, replacing any earlier one (rescheduling). */
+    async setPlan(profileId: string, plan: Plan): Promise<void> {
+      const rest = plan.kind === "rest";
+      await scoped("POST", "daily_plans", profileId, {
+        query: { on_conflict: "profile_id,plan_date" },
+        body: forProfile(profileId, [
+          {
+            plan_date: plan.date,
+            kind: plan.kind,
+            focus: rest ? null : plan.focus,
+            plan_time: rest ? null : plan.time,
+            updated_at: new Date().toISOString(),
+          },
+        ]),
+        prefer: "resolution=merge-duplicates,return=minimal",
+      });
+    },
+
+    async clearPlan(profileId: string, date: string): Promise<void> {
+      await scoped("DELETE", "daily_plans", profileId, { query: { plan_date: `eq.${date}` } });
+    },
+
+    /** Undo for a mistaken check-in. */
+    async removeVisit(profileId: string, visitDate: string): Promise<void> {
+      await scoped("DELETE", "gym_visits", profileId, { query: { visit_date: `eq.${visitDate}` } });
+    },
+
     async recordVisit(profileId: string, visitDate: string): Promise<void> {
       await scoped("POST", "gym_visits", profileId, {
         query: { on_conflict: "profile_id,visit_date" },

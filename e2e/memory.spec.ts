@@ -2,10 +2,10 @@ import { expect, ready, test } from "./fixtures";
 
 test.describe("memory and accountability", () => {
   test("greets a returning user by streak and shows the badge", async ({ page, api }) => {
-    api.me.habit = { visitedToday: false, streak: 4, totalVisits: 9 };
+    api.visits = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
     api.me.memories = [{ id: 1, content: "Trains after office", category: "general" }];
     await page.goto("/");
-    await expect(page.getByLabel("4 day streak")).toBeVisible();
+    await expect(page.getByTestId("commitment").getByLabel("4 day streak")).toBeVisible();
     await expect(page.getByTestId("speech-bubble")).toContainText("4");
     await page.getByText("Bro's notes on you").click();
     await expect(page.getByRole("list", { name: "Things Tagde Bano remembers" })).toContainText(
@@ -28,7 +28,7 @@ test.describe("memory and accountability", () => {
   });
 
   test("forget me asks first, then clears everything", async ({ page, api }) => {
-    api.me.habit = { visitedToday: true, streak: 2, totalVisits: 2 };
+    api.visits = ["2026-12-24", "2026-12-25"];
     api.me.memories = [{ id: 1, content: "Gym at 7am", category: "general" }];
     await page.goto("/");
     await ready(page);

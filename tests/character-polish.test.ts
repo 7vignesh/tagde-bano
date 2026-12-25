@@ -56,3 +56,61 @@ describe("pickGreeting", () => {
     expect(pickGreeting(null, "hi-IN", 7)).toBe(pickGreeting(null, "hi-IN", 7));
   });
 });
+
+describe("pickGreeting follow-ups", () => {
+  const base = { visitedToday: false, streak: 3, totalVisits: 6 };
+  const legs = { date: "2026-12-25", kind: "workout" as const, focus: "Legs", time: "19:00" };
+
+  it("opens with yesterday's missed plan, kindly", () => {
+    const line = pickGreeting(
+      { ...base, followUp: { kind: "missed-yesterday", plan: legs } },
+      "en-IN",
+      0,
+    );
+    expect(line).toContain("Legs (19:00)");
+    expect(line).toMatch(/no stress|happens/i);
+  });
+
+  it("reminds about today's plan, then asks once the time has passed", () => {
+    expect(
+      pickGreeting(
+        { ...base, followUp: { kind: "today-planned", plan: legs, overdue: false } },
+        "en-IN",
+        0,
+      ),
+    ).toContain("Legs");
+    expect(
+      pickGreeting(
+        { ...base, followUp: { kind: "today-planned", plan: legs, overdue: true } },
+        "en-IN",
+        0,
+      ),
+    ).toMatch(/did you go/i);
+  });
+
+  it("backs a rest day and never pushes", () => {
+    const line = pickGreeting({ ...base, followUp: { kind: "rest-today" } }, "hi-IN", 0);
+    expect(line).toMatch(/rest/i);
+  });
+
+  it("falls back to a generic label for a plan without focus", () => {
+    const plan = { ...legs, focus: null, time: null };
+    expect(
+      pickGreeting(
+        { ...base, followUp: { kind: "today-planned", plan, overdue: false } },
+        "en-IN",
+        0,
+      ),
+    ).toContain("the gym");
+  });
+
+  it("never leaves a placeholder in the text", () => {
+    for (const kind of ["missed-yesterday", "today-planned"] as const)
+      for (const lang of ["hi-IN", "en-IN"] as const)
+        for (const seed of [0, 1]) {
+          const f =
+            kind === "today-planned" ? { kind, plan: legs, overdue: false } : { kind, plan: legs };
+          expect(pickGreeting({ ...base, followUp: f }, lang, seed)).not.toMatch(/[{}]/);
+        }
+  });
+});

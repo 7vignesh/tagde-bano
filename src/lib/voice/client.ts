@@ -82,11 +82,32 @@ export function browserTimeZone(): string | undefined {
   }
 }
 
+export type { Habit } from "@/lib/habit/summary";
+import type { Habit } from "@/lib/habit/summary";
+
 export interface MeState {
   enabled: boolean;
   healthConsent: boolean;
   memories: { id: number; content: string; category: string }[];
-  habit: { visitedToday: boolean; streak: number; totalVisits: number } | null;
+  habit: Habit | null;
+}
+
+export type PlanChange =
+  | { action: "plan"; date: string; kind: "workout" | "rest"; focus?: string; time?: string }
+  | { action: "clear-plan"; date: string }
+  | { action: "check-in"; date: string }
+  | { action: "undo-check-in"; date: string };
+
+/** Saves a plan or check-in and returns the updated habit. */
+export async function changePlan(change: PlanChange): Promise<Habit> {
+  const res = await ensureOk(
+    await fetch("/api/plan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ timeZone: browserTimeZone() ?? "Asia/Kolkata", change }),
+    }),
+  );
+  return (await res.json()).habit as Habit;
 }
 
 export async function getMe(signal?: AbortSignal): Promise<MeState> {

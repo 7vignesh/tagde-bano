@@ -120,7 +120,7 @@ describe("POST /api/chat with memory", () => {
     const first = calls.find((c) => c.url.includes("api.sarvam.ai"));
     const system = JSON.parse(first!.init.body as string).messages[0].content;
     expect(system).toContain("- Trains after work");
-    expect(system).toContain("Gym check-ins");
+    expect(system).toContain("Gym log");
   });
 
   it("passes the tag-free reply to memory extraction", async () => {

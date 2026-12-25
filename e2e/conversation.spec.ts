@@ -2,6 +2,7 @@ import { appAlert, expect, ready, talk, test } from "./fixtures";
 
 test.describe("conversation", () => {
   test("greets on load, then runs a full voice turn", async ({ page, api }) => {
+    api.transcribeDelay = 800;
     await page.goto("/");
     // Local greeting appears without any API call beyond /api/me.
     await expect(

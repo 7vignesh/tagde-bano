@@ -9,8 +9,9 @@ Status: **Phase 4**. An animated gym bro in a 3D gym. You talk to him by voice, 
 1. Open the app. He waves and greets you based on your streak.
 2. Tap the mic (or hold Space) and say something like "Bhai, aaj gym jaane ka mann nahi hai".
 3. He answers in your language with a gesture (flex, squat, facepalm and others) and lip-syncs.
-4. Say "Aaj gym gaya tha". After the reply the streak badge updates, and "Bro's notes on you" shows what he remembered.
-5. "Forget me" clears everything.
+4. Tap "Make a promise", pick a focus and time, and tap "Remind me" for a calendar reminder. Come back later: he asks whether you went, and "I went!" logs it with a cheer. Rest days keep your streak.
+5. "Bro's notes on you" shows what he remembered from the chat.
+6. "Forget me" clears everything.
 
 ## Setup
 

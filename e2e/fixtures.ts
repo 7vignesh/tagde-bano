@@ -1,4 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
+import { buildHabit, type Habit } from "../src/lib/habit/summary";
+import type { Plan } from "../src/lib/habit/plans";
 
 /** A valid, silent 16 kHz mono WAV, 0.6 s long, so playback really runs. */
 function silentWav(seconds = 0.6, rate = 16000): Buffer {
@@ -24,8 +26,13 @@ export interface MockState {
     enabled: boolean;
     healthConsent: boolean;
     memories: { id: number; content: string; category: string }[];
-    habit: { visitedToday: boolean; streak: number; totalVisits: number } | null;
+    habit: Habit | null;
   };
+  /** Source data for the habit. Set these, then the habit is rebuilt on each /api/me. */
+  visits: string[];
+  plans: Plan[];
+  /** Simulated "now" for habit maths (the browser uses its own clock for nothing else). */
+  now: Date;
   transcript: string;
   reply: string;
   gesture: string;
@@ -33,6 +40,8 @@ export interface MockState {
   fail: Partial<Record<"transcribe" | "chat" | "speak", number>>;
   /** Delay before /api/speak answers, ms. */
   speakDelay: number;
+  /** Delay before /api/transcribe answers, ms, so the thinking state is observable. */
+  transcribeDelay: number;
   /**
    * How /api/reply (the streamed path) behaves: "ok" streams normally,
    * "http" fails with 503 before streaming, "before-speech" sends an error
@@ -47,11 +56,16 @@ export const test = base.extend<{ api: MockState }>({
   api: async ({ page }, provide) => {
     const state: MockState = {
       me: { enabled: true, healthConsent: false, memories: [], habit: null },
+      visits: [],
+      plans: [],
+      // 10:00 on Friday 2026-12-25 in India.
+      now: new Date("2026-12-25T04:30:00Z"),
       transcript: "bhai aaj legs skip karte hain",
       reply: "Haan bhai, chest toh kal bhi maari thi. Neeche ka construction kab shuru karega?",
       gesture: "facepalm",
       fail: {},
       speakDelay: 0,
+      transcribeDelay: 0,
       stream: "ok",
       audioSeconds: 0.6,
       requests: [],
@@ -68,9 +82,39 @@ export const test = base.extend<{ api: MockState }>({
       }
       if (req.method() === "DELETE") {
         state.me = { ...state.me, memories: [], habit: null, healthConsent: false };
+        state.visits = [];
+        state.plans = [];
         return route.fulfill({ json: { forgotten: true } });
       }
-      return route.fulfill({ json: state.me });
+      return route.fulfill({ json: { ...state.me, habit: habitOf(state) } });
+    });
+    await page.route("**/api/plan", async (route) => {
+      const { change } = route.request().postDataJSON() as {
+        change: {
+          action: string;
+          date: string;
+          kind?: "workout" | "rest";
+          focus?: string;
+          time?: string;
+        };
+      };
+      state.requests.push({ path: "plan", body: change });
+      if (change.action === "plan") {
+        state.plans = state.plans.filter((p) => p.date !== change.date);
+        state.plans.push({
+          date: change.date,
+          kind: change.kind!,
+          focus: change.kind === "workout" ? (change.focus ?? null) : null,
+          time: change.kind === "workout" ? (change.time ?? null) : null,
+        });
+      } else if (change.action === "clear-plan") {
+        state.plans = state.plans.filter((p) => p.date !== change.date);
+      } else if (change.action === "check-in") {
+        if (!state.visits.includes(change.date)) state.visits.push(change.date);
+      } else if (change.action === "undo-check-in") {
+        state.visits = state.visits.filter((d) => d !== change.date);
+      }
+      return route.fulfill({ json: { habit: habitOf(state) } });
     });
     await page.route("**/api/transcribe", async (route) => {
       const body = route.request().postDataBuffer()?.toString("latin1") ?? "";
@@ -78,6 +122,7 @@ export const test = base.extend<{ api: MockState }>({
         path: "transcribe",
         body: { language: body.match(/name="language"\r\n\r\n([^\r]+)/)?.[1] },
       });
+      if (state.transcribeDelay) await new Promise((r) => setTimeout(r, state.transcribeDelay));
       if (state.fail.transcribe) return route.fulfill(err(state.fail.transcribe, "STT failed"));
       return route.fulfill({ json: { transcript: state.transcript, languageCode: "hi-IN" } });
     });
@@ -131,6 +176,12 @@ export const test = base.extend<{ api: MockState }>({
 });
 
 export { expect };
+
+/** Same habit maths as the server, from the mock's visits and plans. */
+function habitOf(state: MockState): Habit | null {
+  if (!state.me.enabled) return null;
+  return buildHabit(state.visits, state.plans, state.now, "Asia/Kolkata");
+}
 
 /**
  * The greeting bubble is set in an effect, so once it shows the page is

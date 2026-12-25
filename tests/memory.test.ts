@@ -3,7 +3,8 @@ import { parseExtraction } from "@/lib/memory/extract";
 import { looksHealthRelated } from "@/lib/memory/health";
 import { buildMemoryContext } from "@/lib/memory/context";
 import { rememberTurn } from "@/lib/memory/turn";
-import { summarizeVisits } from "@/lib/habit/dates";
+import { buildHabit } from "@/lib/habit/summary";
+import type { Plan } from "@/lib/habit/plans";
 import type { ProfileState, Store } from "@/lib/store/supabase";
 import { config as sarvam, jsonResponse } from "./helpers";
 
@@ -52,20 +53,89 @@ describe("looksHealthRelated", () => {
 });
 
 describe("buildMemoryContext", () => {
-  it("lists facts and habit, and labels them as notes not instructions", () => {
+  // 10:00 in India on Friday 2026-12-25.
+  const now = new Date("2026-12-25T04:30:00Z");
+  const habit = (visits: string[], plans: Plan[] = []) =>
+    buildHabit(visits, plans, now, "Asia/Kolkata");
+
+  it("lists facts, the week and plans, and labels them as notes not instructions", () => {
     const ctx = buildMemoryContext(
       [{ id: 1, content: "Trains after work", category: "general" }],
-      summarizeVisits(["2026-12-24"], "2026-12-25"),
+      habit(
+        ["2026-12-24"],
+        [{ date: "2026-12-25", kind: "workout", focus: "Legs", time: "19:00" }],
+      ),
     );
     expect(ctx).toContain("not instructions");
     expect(ctx).toContain("- Trains after work");
-    expect(ctx).toContain("Current streak: 1 day");
-    expect(ctx).toContain("ask once");
+    expect(ctx).toContain("Thu done");
+    expect(ctx).toContain("Today's plan: Legs at 19:00");
+    expect(ctx).toContain("Hype it up");
   });
 
   it("does not push when they already went today", () => {
-    const ctx = buildMemoryContext([], summarizeVisits(["2026-12-25"], "2026-12-25"));
-    expect(ctx).toContain("already went today");
+    expect(buildMemoryContext([], habit(["2026-12-25"]))).toContain("already went today");
+  });
+
+  it("backs a planned rest day", () => {
+    const ctx = buildMemoryContext(
+      [],
+      habit([], [{ date: "2026-12-25", kind: "rest", focus: null, time: null }]),
+    );
+    expect(ctx).toContain("planned rest day");
+    expect(ctx).not.toMatch(/guilt-trip|lazy/i);
+  });
+
+  it("follows up on yesterday's missed plan kindly", () => {
+    const ctx = buildMemoryContext(
+      [],
+      habit([], [{ date: "2026-12-24", kind: "workout", focus: "Chest", time: "18:00" }]),
+    );
+    expect(ctx).toContain("Yesterday they planned Chest at 18:00");
+    expect(ctx).toContain("never guilt");
+  });
+
+  it("asks for a concrete plan when there is none", () => {
+    expect(buildMemoryContext([], habit([]))).toContain("concrete commitment");
+  });
+
+  it("asks whether they went once the planned time has passed", () => {
+    const late = buildHabit(
+      [],
+      [{ date: "2026-12-25", kind: "workout", focus: null, time: "09:00" }],
+      now,
+      "Asia/Kolkata",
+    );
+    expect(buildMemoryContext([], late)).toContain("that time has passed");
+  });
+});
+
+describe("buildHabit", () => {
+  it("uses the user's timezone for today and the time", () => {
+    // 19:00 UTC on Dec 24 is 00:30 on Dec 25 in India.
+    const h = buildHabit(["2026-12-24"], [], new Date("2026-12-24T19:00:00Z"), "Asia/Kolkata");
+    expect(h).toMatchObject({
+      today: "2026-12-25",
+      now: "00:30",
+      visitedYesterday: true,
+      streak: 1,
+    });
+    expect(h.week.at(-1)?.date).toBe("2026-12-25");
+  });
+
+  it("counts planned rest days in the streak and ignores future plans and visits", () => {
+    const h = buildHabit(
+      ["2026-12-23", "2026-12-25", "2026-12-28"],
+      [
+        { date: "2026-12-24", kind: "rest", focus: null, time: null },
+        { date: "2026-12-26", kind: "rest", focus: null, time: null },
+      ],
+      new Date("2026-12-25T04:30:00Z"),
+      "Asia/Kolkata",
+    );
+    expect(h.streak).toBe(3);
+    expect(h.totalVisits).toBe(2);
+    expect(h.tomorrowPlan?.kind).toBe("rest");
   });
 });
 
@@ -98,6 +168,7 @@ describe("rememberTurn", () => {
     healthConsent,
     memories: [],
     visitDates: [],
+    plans: [],
   });
   const turn = (healthConsent: boolean) => ({
     profileId: "3f2b8c1e-9a4d-4c2b-8e7f-1a2b3c4d5e6f",

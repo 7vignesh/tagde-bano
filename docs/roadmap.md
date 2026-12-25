@@ -5,7 +5,8 @@
 - **Phase 2 (done):** persistent memory and habit accountability (Supabase).
 - **Phase 3 (done):** 3D gym and animated character, conversation-driven animation.
 - **Phase 4 (done):** polish, accessibility pass, end-to-end tests, demo.
-- **Phase 5 (current, implemented):** voice performance. Stream chat replies and synthesize speech per sentence, so speech starts within 2 s of releasing the mic. Keep gestures, interruption, accuracy and memory. Benchmark before and after with limited live calls, and keep the current path if streaming is less reliable.
+- **Phase 5 (done):** voice performance. Stream chat replies and synthesize speech per sentence, so speech starts within 2 s of releasing the mic. Keep gestures, interruption, accuracy and memory. Benchmark before and after with limited live calls, and keep the current path if streaming is less reliable.
+- **Phase 6 (current):** product refinement. Daily promises with button check-ins, rest days and rescheduling, a 7-day strip, follow-ups on missed plans, optional calendar reminder, expressive face, and framing that keeps him clear of the controls on every screen.
 
 ## Performance backlog
 

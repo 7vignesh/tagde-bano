@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { GymStage } from "@/components/GymStage";
-import { MemoryPanel, StreakBadge } from "@/components/MemoryPanel";
+import { GymStage, STAGE_HEADER_ID, STAGE_OCCLUDER_ID } from "@/components/GymStage";
+import { CommitmentCard } from "@/components/CommitmentCard";
+import { MemoryPanel } from "@/components/MemoryPanel";
 import type { Gesture } from "@/lib/character/gestures";
-import { pickGreeting } from "@/lib/character/greeting";
+import { pickCheckInLine, pickGreeting } from "@/lib/character/greeting";
 import { LANGUAGES, type LanguageCode } from "@/lib/sarvam/languages";
 import {
   askCharacter,
@@ -13,6 +14,7 @@ import {
   speak,
   transcribeAudio,
   type ChatTurn,
+  type Habit,
   type MeState,
 } from "@/lib/voice/client";
 import { meterFor, type LevelMeter } from "@/lib/voice/level-meter";
@@ -52,6 +54,8 @@ export function VoiceChat() {
   const readLevel = useCallback(() => meter.current?.read() ?? 0, []);
   const [greeting, setGreeting] = useState<string>();
   const [waving, setWaving] = useState(true);
+  /** A short local celebration after a button check-in: cheer gesture plus a line. */
+  const [celebrating, setCelebrating] = useState(false);
   const spaceHeld = useRef(false);
   /** True while the mic permission prompt or device start is pending. */
   const starting = useRef(false);
@@ -273,6 +277,17 @@ export function VoiceChat() {
     });
   }
 
+  const onHabit = useCallback((habit: Habit) => {
+    setMe((m) => (m ? { ...m, habit } : m));
+  }, []);
+
+  const onCheckedIn = useCallback(() => {
+    setGesture("cheer");
+    setGreeting(pickCheckInLine(language, Date.now()));
+    setCelebrating(true);
+    setTimeout(() => setCelebrating(false), 3000);
+  }, [language]);
+
   const pressedBySpace = useRef(false);
   function onMic() {
     if (phase === "idle") {
@@ -293,20 +308,32 @@ export function VoiceChat() {
   const last = turns[turns.length - 1];
   const lastReply = last?.role === "assistant" ? last.content : undefined;
   const heard = turns.findLast((t) => t.role === "user")?.content;
-  const bubble = phase === "thinking" ? undefined : (lastReply ?? greeting);
+  // A check-in line replaces the last reply until the next turn.
+  const bubble =
+    phase === "thinking" ? undefined : celebrating ? greeting : (lastReply ?? greeting);
   const mood =
-    phase === "recording" ? "listening" : phase === "idle" && waving ? "greeting" : phase;
+    phase === "recording"
+      ? "listening"
+      : phase === "idle" && celebrating
+        ? "speaking"
+        : phase === "idle" && waving
+          ? "greeting"
+          : phase;
   return (
     <div className="relative flex min-h-dvh w-full flex-col overflow-hidden text-white">
       <GymStage state={{ mood, gesture, readLevel }} />
 
-      <header className="relative z-10 flex items-center justify-between gap-4 p-4">
+      <header
+        id={STAGE_HEADER_ID}
+        className="relative z-10 flex items-center justify-between gap-3 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 sm:p-4"
+      >
         <div>
-          <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Tagde Bano</h1>
-          <p className="text-sm text-white/80">Your gym bro who makes sure you show up.</p>
+          <h1 className="text-xl font-black tracking-tight drop-shadow sm:text-3xl">Tagde Bano</h1>
+          <p className="hidden text-sm text-white/80 sm:block">
+            Your gym bro who makes sure you show up.
+          </p>
         </div>
         <div className="flex items-center gap-2">
-          <StreakBadge me={me} />
           <label className="flex items-center gap-2 text-sm">
             <span className="sr-only sm:not-sr-only">Language</span>
             <select
@@ -328,65 +355,73 @@ export function VoiceChat() {
 
       <div className="flex-1" />
 
-      <section className="relative z-10 flex flex-col items-center gap-3 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-4 pt-20 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-        <div className="flex min-h-24 w-full max-w-xl flex-col items-center justify-end gap-2">
-          {heard && (
-            <p className="max-w-md rounded-2xl rounded-br-sm bg-orange-500/90 px-3 py-1.5 text-sm text-white shadow self-end">
-              <span className="sr-only">You said: </span>
-              {heard}
-            </p>
-          )}
-          {phase === "thinking" ? (
-            <p
-              className="flex items-center gap-1.5 rounded-2xl rounded-bl-sm bg-white/95 px-5 py-4 shadow-lg"
-              aria-label="Tagde Bano is thinking"
-            >
-              <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700 [animation-delay:-0.3s]" />
-              <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700 [animation-delay:-0.15s]" />
-              <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700" />
-            </p>
-          ) : (
-            bubble && (
-              <p
-                key={bubble}
-                data-testid="speech-bubble"
-                className="animate-[pop_180ms_ease-out] rounded-2xl rounded-bl-sm bg-white/95 px-4 py-3 text-center text-lg leading-snug font-medium text-neutral-900 shadow-lg"
-                aria-live="polite"
-              >
-                {bubble}
-              </p>
-            )
-          )}
-        </div>
-        {error && (
-          <p role="alert" className="rounded-lg bg-red-600/90 px-3 py-1.5 text-sm text-white">
-            {error}
-          </p>
-        )}
-        <button
-          type="button"
-          onClick={onMic}
-          disabled={phase === "thinking"}
-          aria-pressed={phase === "recording"}
-          aria-label={MIC_LABEL[phase]}
-          className={`relative grid h-20 w-20 place-items-center rounded-full border-4 shadow-xl transition-[transform,background-color] duration-150 focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-white active:scale-95 disabled:cursor-wait disabled:opacity-60 sm:h-24 sm:w-24 ${
-            phase === "recording"
-              ? "border-white bg-red-600"
-              : phase === "speaking"
-                ? "border-white/90 bg-neutral-800 hover:bg-neutral-700"
-                : "border-white/90 bg-orange-500 hover:scale-105 hover:bg-orange-400"
-          }`}
+      <section className="relative z-10 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 pt-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 sm:pt-16 sm:pb-5">
+        <div
+          id={STAGE_OCCLUDER_ID}
+          className="mx-auto flex w-full max-w-xl flex-col items-center gap-2.5 sm:gap-3"
         >
-          {phase === "recording" && (
-            <span className="absolute inset-0 animate-ping rounded-full bg-red-500/60 motion-reduce:hidden" />
+          <div className="flex w-full flex-col items-center justify-end gap-2">
+            {heard && (
+              <p className="max-w-md rounded-2xl rounded-br-sm bg-orange-500/90 px-3 py-1.5 text-sm text-white shadow self-end">
+                <span className="sr-only">You said: </span>
+                {heard}
+              </p>
+            )}
+            {phase === "thinking" ? (
+              <p
+                className="flex items-center gap-1.5 rounded-2xl rounded-bl-sm bg-white/95 px-5 py-4 shadow-lg"
+                aria-label="Tagde Bano is thinking"
+              >
+                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700 [animation-delay:-0.3s]" />
+                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700 [animation-delay:-0.15s]" />
+                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700" />
+              </p>
+            ) : (
+              bubble && (
+                <p
+                  key={bubble}
+                  data-testid="speech-bubble"
+                  className="max-w-md animate-[pop_180ms_ease-out] rounded-2xl rounded-bl-sm bg-white px-3.5 py-2 text-center text-base leading-snug font-medium text-neutral-900 shadow-lg sm:px-4 sm:py-3 sm:text-lg"
+                  aria-live="polite"
+                >
+                  {bubble}
+                </p>
+              )
+            )}
+          </div>
+          {error && (
+            <p role="alert" className="rounded-lg bg-red-600/90 px-3 py-1.5 text-sm text-white">
+              {error}
+            </p>
           )}
-          <MicIcon phase={phase} />
-        </button>
-        <p role="status" aria-live="polite" className="text-sm text-white/85">
-          {LABEL[phase]}
-          {phase === "idle" && <span className="pointer-coarse:hidden"> or hold Space</span>}
-        </p>
-        {me && <MemoryPanel me={me} onChange={refreshMe} />}
+          {me?.enabled && me.habit && phase === "idle" && (
+            <CommitmentCard habit={me.habit} onHabit={onHabit} onCheckedIn={onCheckedIn} />
+          )}
+          <button
+            type="button"
+            onClick={onMic}
+            disabled={phase === "thinking"}
+            aria-pressed={phase === "recording"}
+            aria-label={MIC_LABEL[phase]}
+            className={`relative grid h-16 w-16 place-items-center rounded-full border-4 shadow-xl transition-[transform,background-color] duration-150 focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-white active:scale-95 disabled:cursor-wait disabled:opacity-60 sm:h-20 sm:w-20 ${
+              phase === "recording"
+                ? "border-white bg-red-600"
+                : phase === "speaking"
+                  ? "border-white/90 bg-neutral-800 hover:bg-neutral-700"
+                  : "border-white/90 bg-orange-500 hover:scale-105 hover:bg-orange-400"
+            }`}
+          >
+            {phase === "recording" && (
+              <span className="absolute inset-0 animate-ping rounded-full bg-red-500/60 motion-reduce:hidden" />
+            )}
+            <MicIcon phase={phase} />
+          </button>
+          <p role="status" aria-live="polite" className="text-sm text-white/85">
+            {LABEL[phase]}
+            {phase === "idle" && <span className="pointer-coarse:hidden"> or hold Space</span>}
+          </p>
+          {me && <MemoryPanel me={me} onChange={refreshMe} />}
+        </div>
       </section>
     </div>
   );

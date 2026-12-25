@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { invalidRequest } from "@/lib/api/respond";
-import { isValidTimeZone, localDate, summarizeVisits } from "@/lib/habit/dates";
+import { isValidTimeZone } from "@/lib/habit/dates";
+import { buildHabit } from "@/lib/habit/summary";
 import { clearSessionCookie, sessionIdFrom } from "@/lib/session-http";
 import { tryLoadStore } from "@/lib/store/context";
 
@@ -32,7 +33,7 @@ export async function GET(request: Request): Promise<Response> {
       enabled: true,
       healthConsent: state.healthConsent,
       memories: state.memories,
-      habit: summarizeVisits(state.visitDates, localDate(new Date(), tz)),
+      habit: buildHabit(state.visitDates, state.plans, new Date(), tz),
     });
   } catch {
     return unavailable();

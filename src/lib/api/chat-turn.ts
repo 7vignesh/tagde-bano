@@ -3,7 +3,8 @@ import { z } from "zod";
 import { languageSchema } from "@/lib/api/respond";
 import { buildSystemPrompt } from "@/lib/character/system-prompt";
 import { loadSarvamConfig, type SarvamConfig } from "@/lib/config/env";
-import { isValidTimeZone, localDate, summarizeVisits } from "@/lib/habit/dates";
+import { isValidTimeZone } from "@/lib/habit/dates";
+import { buildHabit } from "@/lib/habit/summary";
 import { buildMemoryContext } from "@/lib/memory/context";
 import { rememberTurn } from "@/lib/memory/turn";
 import type { ChatMessage } from "@/lib/sarvam/chat";
@@ -73,7 +74,7 @@ export async function prepareChatTurn(
       ]);
       state = loaded
         ? { ...loaded, timezone }
-        : { timezone, healthConsent: false, memories: [], visitDates: [] };
+        : { timezone, healthConsent: false, memories: [], visitDates: [], plans: [] };
     } catch {
       state = undefined;
     }
@@ -84,7 +85,7 @@ export async function prepareChatTurn(
         language,
         buildMemoryContext(
           state.memories,
-          summarizeVisits(state.visitDates, localDate(new Date(), timezone)),
+          buildHabit(state.visitDates, state.plans, new Date(), timezone),
         ),
       )
     : buildSystemPrompt(language);

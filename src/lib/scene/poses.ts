@@ -173,6 +173,7 @@ function gesturePose(gesture: Gesture, base: Pose, t: number): Pose {
         bodyY: -depth * 0.38,
         knee: depth * 1.45,
         torsoX: depth * 0.35,
+        headX: -depth * 0.3,
         leftShoulderX: 1.4,
         leftElbow: 0.1,
         rightShoulderX: 1.4,
