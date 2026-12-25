@@ -1,0 +1,51 @@
+import { expect, ready, test } from "./fixtures";
+
+test.describe("memory and accountability", () => {
+  test("greets a returning user by streak and shows the badge", async ({ page, api }) => {
+    api.me.habit = { visitedToday: false, streak: 4, totalVisits: 9 };
+    api.me.memories = [{ id: 1, content: "Trains after office", category: "general" }];
+    await page.goto("/");
+    await expect(page.getByLabel("4 day streak")).toBeVisible();
+    await expect(page.getByTestId("speech-bubble")).toContainText("4");
+    await page.getByText("Bro's notes on you").click();
+    await expect(page.getByRole("list", { name: "Things Tagde Bano remembers" })).toContainText(
+      "Trains after office",
+    );
+  });
+
+  test("health consent is off by default and toggles", async ({ page, api }) => {
+    await page.goto("/");
+    await ready(page);
+    await page.getByText("Bro's notes on you").click();
+    const consent = page.getByRole("checkbox", { name: /health details/ });
+    await expect(consent).not.toBeChecked();
+    await consent.click();
+    await expect(consent).toBeChecked();
+    expect(api.me.healthConsent).toBe(true);
+    await consent.click();
+    await expect(consent).not.toBeChecked();
+    expect(api.me.healthConsent).toBe(false);
+  });
+
+  test("forget me asks first, then clears everything", async ({ page, api }) => {
+    api.me.habit = { visitedToday: true, streak: 2, totalVisits: 2 };
+    api.me.memories = [{ id: 1, content: "Gym at 7am", category: "general" }];
+    await page.goto("/");
+    await ready(page);
+    await page.getByText("Bro's notes on you").click();
+    page.once("dialog", (d) => d.dismiss());
+    await page.getByRole("button", { name: "Forget me" }).click();
+    await expect(page.getByText("Gym at 7am")).toBeVisible();
+    page.once("dialog", (d) => d.accept());
+    await page.getByRole("button", { name: "Forget me" }).click();
+    await expect(page.getByText("Nothing yet.")).toBeVisible();
+    await expect(page.getByLabel(/day streak/)).toHaveCount(0);
+  });
+
+  test("the panel hides when memory is not configured", async ({ page, api }) => {
+    api.me.enabled = false;
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    await expect(page.getByText("Bro's notes on you")).toHaveCount(0);
+  });
+});

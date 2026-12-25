@@ -32,3 +32,10 @@ Verified against https://docs.sarvam.ai on the day Phase 0 was written.
 - **Gestures:** the chat model starts each reply with one tag from a fixed list (`[flex]`, `[squat]`, `[cheer]` and others). The server strips the tag so it is never spoken, shown or passed to memory extraction, and returns it as `gesture`. Unknown or missing tags fall back to `talk`. A reply that is only a tag counts as invalid.
 - **Lip-sync:** a Web Audio analyser reads the loudness of the speech audio and drives the mouth. Without Web Audio, playback still works and the mouth stays closed.
 - **Fallbacks:** without WebGL the controls still work over a plain background. `prefers-reduced-motion` freezes the looping animation and keeps the poses.
+
+## Phase 4: polish
+
+- **Greeting:** a local opening line picked from the streak (new, streak, comeback, done today), shown with a wave. No API call, and it isn't spoken, because browsers block audio before the first tap.
+- **Reply length:** the server keeps at most two sentences and 220 characters, cutting only at sentence ends. Short replies keep the conversation snappy and TTS cheap.
+- **Input:** tap the mic, or hold Space to talk on desktop. A second tap while the mic is opening is ignored, so only one recorder ever runs.
+- **Browser tests:** `bun run test:e2e` (Playwright, installed Chrome, fake mic). Every `/api` route is mocked and the server starts with empty credentials, so no tests reach Sarvam or Supabase. They run serially because Chrome's fake microphone drops recordings when several browsers share it.

@@ -162,3 +162,19 @@ describe("route error mapping", () => {
     expect(JSON.parse(await res.text()).error.kind).toBe("missing_credentials");
   });
 });
+
+describe("reply length", () => {
+  beforeEach(() => vi.stubEnv("SUPABASE_URL", ""));
+
+  it("trims long replies to two sentences before they are spoken", async () => {
+    upstream.mockResolvedValue(
+      jsonResponse({
+        choices: [{ message: { content: "[talk] Ek baat. Doosri baat. Teesri baat. Chauthi." } }],
+      }),
+    );
+    const res = await chatRoute(
+      json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] }),
+    );
+    expect((await res.json()).reply).toBe("Ek baat. Doosri baat.");
+  });
+});

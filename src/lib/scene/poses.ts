@@ -29,7 +29,7 @@ export interface Pose {
   mouth: number;
 }
 
-export type Mood = "idle" | "listening" | "thinking" | "speaking";
+export type Mood = "idle" | "listening" | "thinking" | "speaking" | "greeting";
 
 export const NEUTRAL: Pose = {
   bodyY: 0,
@@ -82,6 +82,17 @@ function moodPose(mood: Mood, t: number): Pose {
         leftShoulderX: 0.5,
         leftShoulderZ: 0.4,
         leftElbow: 1.5,
+      };
+    case "greeting":
+      return {
+        ...p,
+        headZ: 0.12,
+        headX: -0.05,
+        rightShoulderZ: 2.5,
+        rightElbow: 0.6 + wave(t, 1.6) * 0.45,
+        rightTwist: 1.4,
+        leftShoulderX: 0.15,
+        bodyY: p.bodyY + Math.abs(wave(t, 1.6)) * 0.015,
       };
     case "speaking":
     case "idle":

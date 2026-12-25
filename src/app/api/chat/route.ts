@@ -2,6 +2,7 @@ import { after } from "next/server";
 import { z } from "zod";
 import { errorResponse, invalidRequest, languageSchema } from "@/lib/api/respond";
 import { parseReplyGesture, type Gesture } from "@/lib/character/gestures";
+import { trimForSpeech } from "@/lib/character/reply";
 import { buildSystemPrompt } from "@/lib/character/system-prompt";
 import { loadSarvamConfig } from "@/lib/config/env";
 import { isValidTimeZone, localDate, summarizeVisits } from "@/lib/habit/dates";
@@ -76,6 +77,7 @@ export async function POST(request: Request): Promise<Response> {
     const raw = (await chat(sarvam, { language, messages, system }, { signal: request.signal }))
       .reply;
     ({ gesture, text: reply } = parseReplyGesture(raw));
+    reply = trimForSpeech(reply);
   } catch (e) {
     return errorResponse(e);
   }

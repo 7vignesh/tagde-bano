@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GymStage } from "@/components/GymStage";
-import { MemoryPanel } from "@/components/MemoryPanel";
+import { MemoryPanel, StreakBadge } from "@/components/MemoryPanel";
 import type { Gesture } from "@/lib/character/gestures";
+import { pickGreeting } from "@/lib/character/greeting";
 import { LANGUAGES, type LanguageCode } from "@/lib/sarvam/languages";
 import {
   askCharacter,
@@ -19,11 +20,21 @@ import { meterFor, type LevelMeter } from "@/lib/voice/level-meter";
 type Phase = "idle" | "recording" | "thinking" | "speaking";
 
 const LABEL: Record<Phase, string> = {
-  idle: "Tap the mic and talk",
-  recording: "Listening... tap to send",
+  idle: "Tap the mic to talk",
+  recording: "Listening... tap again when you're done",
   thinking: "Thinking...",
-  speaking: "Speaking... tap to stop",
+  speaking: "Tap to interrupt",
 };
+
+const MIC_LABEL: Record<Phase, string> = {
+  idle: "Start talking",
+  recording: "Stop and send",
+  thinking: "Thinking",
+  speaking: "Interrupt",
+};
+
+/** Seconds the opening wave plays before settling into idle. */
+const GREETING_MS = 3200;
 
 export function VoiceChat() {
   const [language, setLanguage] = useState<LanguageCode>("hi-IN");
@@ -38,6 +49,16 @@ export function VoiceChat() {
   const [gesture, setGesture] = useState<Gesture>("talk");
   const meter = useRef<LevelMeter>(undefined);
   const readLevel = useCallback(() => meter.current?.read() ?? 0, []);
+  const [greeting, setGreeting] = useState<string>();
+  const [waving, setWaving] = useState(true);
+  const spaceHeld = useRef(false);
+  /** True while the mic permission prompt or device start is pending. */
+  const starting = useRef(false);
+
+  useEffect(() => {
+    const id = setTimeout(() => setWaving(false), GREETING_MS);
+    return () => clearTimeout(id);
+  }, []);
 
   const refreshMe = useCallback(
     () =>
@@ -48,8 +69,19 @@ export function VoiceChat() {
   );
 
   useEffect(() => {
-    void refreshMe();
-  }, [refreshMe]);
+    void getMe()
+      .then((state) => {
+        setMe(state);
+        return state.habit;
+      })
+      .catch(() => null)
+      .then((habit) =>
+        // Day-of-year seed: the line changes daily but not on every render.
+        setGreeting(pickGreeting(habit, language, Math.floor(Date.now() / 86_400_000))),
+      );
+    // Greeting is picked once per visit, for the language at load time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function stopPlayback() {
     meter.current?.close();
@@ -74,7 +106,44 @@ export function VoiceChat() {
     [],
   );
 
+  const onMicRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const isTyping = (e: KeyboardEvent) =>
+      e.target instanceof HTMLElement &&
+      e.target.closest("input, select, textarea, button, summary, [contenteditable]") !== null;
+    const down = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || e.repeat || isTyping(e)) return;
+      e.preventDefault();
+      spaceHeld.current = true;
+      onMicRef.current();
+    };
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== "Space" || !spaceHeld.current) return;
+      e.preventDefault();
+      spaceHeld.current = false;
+      if (recorder.current?.state === "recording") recorder.current.stop();
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, []);
+
   async function startRecording() {
+    // A second tap while the mic is opening would start a second recorder and
+    // leave the first one's microphone running.
+    if (starting.current) return;
+    starting.current = true;
+    try {
+      await openRecorder();
+    } finally {
+      starting.current = false;
+    }
+  }
+
+  async function openRecorder() {
     setError(undefined);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setError("This browser cannot record audio.");
@@ -99,6 +168,10 @@ export function VoiceChat() {
     recorder.current = rec;
     rec.start();
     setPhase("recording");
+    setGreeting(undefined);
+    // Space released before the mic opened: send straight away.
+    if (spaceHeld.current === false && pressedBySpace.current) rec.stop();
+    pressedBySpace.current = false;
   }
 
   async function respond(audio: Blob) {
@@ -149,9 +222,12 @@ export function VoiceChat() {
     });
   }
 
+  const pressedBySpace = useRef(false);
   function onMic() {
-    if (phase === "idle") void startRecording();
-    else if (phase === "recording") recorder.current?.stop();
+    if (phase === "idle") {
+      pressedBySpace.current = spaceHeld.current;
+      void startRecording();
+    } else if (phase === "recording") recorder.current?.stop();
     else if (phase === "speaking") {
       abort.current?.abort();
       stopPlayback();
@@ -159,48 +235,78 @@ export function VoiceChat() {
     }
   }
 
+  useEffect(() => {
+    onMicRef.current = onMic;
+  });
+
   const last = turns[turns.length - 1];
+  const lastReply = last?.role === "assistant" ? last.content : undefined;
+  const heard = turns.findLast((t) => t.role === "user")?.content;
+  const bubble = phase === "thinking" ? undefined : (lastReply ?? greeting);
+  const mood =
+    phase === "recording" ? "listening" : phase === "idle" && waving ? "greeting" : phase;
   return (
     <div className="relative flex min-h-dvh w-full flex-col overflow-hidden text-white">
-      <GymStage state={{ mood: phase === "recording" ? "listening" : phase, gesture, readLevel }} />
+      <GymStage state={{ mood, gesture, readLevel }} />
 
       <header className="relative z-10 flex items-center justify-between gap-4 p-4">
         <div>
           <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Tagde Bano</h1>
           <p className="text-sm text-white/80">Your gym bro who makes sure you show up.</p>
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="sr-only sm:not-sr-only">Language</span>
-          <select
-            aria-label="Language"
-            className="rounded-lg border border-white/40 bg-black/50 px-2 py-1.5 backdrop-blur"
-            value={language}
-            disabled={phase !== "idle"}
-            onChange={(e) => setLanguage(e.target.value as LanguageCode)}
-          >
-            {Object.entries(LANGUAGES).map(([code, name]) => (
-              <option key={code} value={code} className="text-black">
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="flex items-center gap-2">
+          <StreakBadge me={me} />
+          <label className="flex items-center gap-2 text-sm">
+            <span className="sr-only sm:not-sr-only">Language</span>
+            <select
+              aria-label="Language"
+              className="rounded-lg border border-white/40 bg-black/50 px-2 py-1.5 backdrop-blur"
+              value={language}
+              disabled={phase !== "idle"}
+              onChange={(e) => setLanguage(e.target.value as LanguageCode)}
+            >
+              {Object.entries(LANGUAGES).map(([code, name]) => (
+                <option key={code} value={code} className="text-black">
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </header>
 
       <div className="flex-1" />
 
-      <section className="relative z-10 flex flex-col items-center gap-4 bg-gradient-to-t from-black/85 via-black/60 to-transparent px-4 pt-16 pb-6">
-        {last && (
-          <p
-            className="max-w-xl rounded-2xl bg-white/95 px-4 py-3 text-center text-lg text-neutral-900 shadow-lg"
-            aria-live="polite"
-          >
-            {last.content}
-          </p>
-        )}
-        <p role="status" aria-live="polite" className="text-sm text-white/90">
-          {LABEL[phase]}
-        </p>
+      <section className="relative z-10 flex flex-col items-center gap-3 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-4 pt-20 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div className="flex min-h-24 w-full max-w-xl flex-col items-center justify-end gap-2">
+          {heard && (
+            <p className="max-w-md rounded-2xl rounded-br-sm bg-orange-500/90 px-3 py-1.5 text-sm text-white shadow self-end">
+              <span className="sr-only">You said: </span>
+              {heard}
+            </p>
+          )}
+          {phase === "thinking" ? (
+            <p
+              className="flex items-center gap-1.5 rounded-2xl rounded-bl-sm bg-white/95 px-5 py-4 shadow-lg"
+              aria-label="Tagde Bano is thinking"
+            >
+              <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700 [animation-delay:-0.3s]" />
+              <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700 [animation-delay:-0.15s]" />
+              <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700" />
+            </p>
+          ) : (
+            bubble && (
+              <p
+                key={bubble}
+                data-testid="speech-bubble"
+                className="animate-[pop_180ms_ease-out] rounded-2xl rounded-bl-sm bg-white/95 px-4 py-3 text-center text-lg leading-snug font-medium text-neutral-900 shadow-lg"
+                aria-live="polite"
+              >
+                {bubble}
+              </p>
+            )
+          )}
+        </div>
         {error && (
           <p role="alert" className="rounded-lg bg-red-600/90 px-3 py-1.5 text-sm text-white">
             {error}
@@ -211,16 +317,60 @@ export function VoiceChat() {
           onClick={onMic}
           disabled={phase === "thinking"}
           aria-pressed={phase === "recording"}
-          className={`h-24 w-24 rounded-full border-4 text-lg font-bold shadow-xl transition-colors focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-white disabled:opacity-50 ${
+          aria-label={MIC_LABEL[phase]}
+          className={`relative grid h-20 w-20 place-items-center rounded-full border-4 shadow-xl transition-[transform,background-color] duration-150 focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-white active:scale-95 disabled:cursor-wait disabled:opacity-60 sm:h-24 sm:w-24 ${
             phase === "recording"
-              ? "animate-pulse border-white bg-red-600"
-              : "border-white/90 bg-orange-500 hover:bg-orange-400"
+              ? "border-white bg-red-600"
+              : phase === "speaking"
+                ? "border-white/90 bg-neutral-800 hover:bg-neutral-700"
+                : "border-white/90 bg-orange-500 hover:scale-105 hover:bg-orange-400"
           }`}
         >
-          {phase === "recording" ? "Stop" : "Mic"}
+          {phase === "recording" && (
+            <span className="absolute inset-0 animate-ping rounded-full bg-red-500/60 motion-reduce:hidden" />
+          )}
+          <MicIcon phase={phase} />
         </button>
+        <p role="status" aria-live="polite" className="text-sm text-white/85">
+          {LABEL[phase]}
+          {phase === "idle" && <span className="pointer-coarse:hidden"> or hold Space</span>}
+        </p>
         {me && <MemoryPanel me={me} onChange={refreshMe} />}
       </section>
     </div>
+  );
+}
+
+function MicIcon({ phase }: { phase: Phase }) {
+  const common = {
+    width: 34,
+    height: 34,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 2.2,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+    className: "relative text-white",
+  };
+  if (phase === "recording")
+    return (
+      <svg {...common}>
+        <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+      </svg>
+    );
+  if (phase === "speaking")
+    return (
+      <svg {...common}>
+        <path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor" />
+        <path d="m16 9 5 6M21 9l-5 6" />
+      </svg>
+    );
+  return (
+    <svg {...common}>
+      <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+    </svg>
   );
 }

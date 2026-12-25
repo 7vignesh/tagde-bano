@@ -5,3 +5,5 @@ bun.lock
 next-env.d.ts
 supabase/config.jsonc
 supabase/.temp
+test-results
+playwright-report

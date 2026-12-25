@@ -44,3 +44,7 @@ next-env.d.ts
 # live smoke-test artifacts (generated audio)
 /.smoke/
 *.wav
+
+# playwright
+/test-results/
+/playwright-report/

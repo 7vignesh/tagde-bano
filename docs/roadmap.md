@@ -3,8 +3,8 @@
 - **Phase 0 (done):** project setup, tooling, tested Sarvam STT, chat and TTS modules, live smoke tests, placeholder screen.
 - **Phase 1 (done):** voice loop in the browser (mic capture, server routes, playback), language selector.
 - **Phase 2 (done):** persistent memory and habit accountability (Supabase).
-- **Phase 3 (current):** 3D gym and animated character, conversation-driven animation.
-- **Phase 4:** polish, accessibility pass, end-to-end tests, demo.
+- **Phase 3 (done):** 3D gym and animated character, conversation-driven animation.
+- **Phase 4 (current):** polish, accessibility pass, end-to-end tests, demo.
 
 ## Performance backlog
 

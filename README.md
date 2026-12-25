@@ -2,7 +2,15 @@
 
 An animated, multilingual Indian gym companion that talks to you in your language and gets you to show up. Built for the Sarvam AI Year-End Hackathon 2026, Hit the Gym track.
 
-Status: **Phase 3**. An animated gym bro in a 3D gym. You talk to him by voice, and he gestures and lip-syncs as he replies. Memory and gym check-ins are stored in Supabase.
+Status: **Phase 4**. An animated gym bro in a 3D gym. You talk to him by voice, and he gestures and lip-syncs as he replies. Memory and gym check-ins are stored in Supabase.
+
+## Demo
+
+1. Open the app. He waves and greets you based on your streak.
+2. Tap the mic (or hold Space) and say something like "Bhai, aaj gym jaane ka mann nahi hai".
+3. He answers in your language with a gesture (flex, squat, facepalm and others) and lip-syncs.
+4. Say "Aaj gym gaya tha". After the reply the streak badge updates, and "Bro's notes on you" shows what he remembered.
+5. "Forget me" clears everything.
 
 ## Setup
 
@@ -24,16 +32,17 @@ Memory is tied to one browser through a signed cookie. Clearing cookies or switc
 
 ## Commands
 
-| Command                                | Purpose                              |
-| -------------------------------------- | ------------------------------------ |
-| `bun run dev`                          | Dev server                           |
-| `bun run build`                        | Production build                     |
-| `bun run lint`                         | ESLint                               |
-| `bun run typecheck`                    | `tsc --noEmit`                       |
-| `bun run test`                         | Vitest, offline with mocked HTTP     |
-| `bun run format` / `format:check`      | Prettier                             |
-| `bun run check`                        | lint, typecheck, format check, tests |
-| `bun run smoke:chat\|tts\|stt\|sarvam` | **Live** Sarvam calls, spend credits |
+| Command                                | Purpose                                            |
+| -------------------------------------- | -------------------------------------------------- |
+| `bun run dev`                          | Dev server                                         |
+| `bun run build`                        | Production build                                   |
+| `bun run lint`                         | ESLint                                             |
+| `bun run typecheck`                    | `tsc --noEmit`                                     |
+| `bun run test`                         | Vitest, offline with mocked HTTP                   |
+| `bun run format` / `format:check`      | Prettier                                           |
+| `bun run check`                        | lint, typecheck, format check, tests               |
+| `bun run test:e2e`                     | Browser tests with mocked APIs (run `build` first) |
+| `bun run smoke:chat\|tts\|stt\|sarvam` | **Live** Sarvam calls, spend credits               |
 
 Smoke tests are opt-in. `smoke:sarvam` makes 3 requests (chat, TTS, STT) and writes audio to `.smoke/` (git-ignored). `smoke:stt` needs `.smoke/tts.wav` from `smoke:tts`.
 

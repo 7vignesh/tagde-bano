@@ -16,7 +16,8 @@
     "smoke:chat": "bun run scripts/smoke.ts chat",
     "smoke:tts": "bun run scripts/smoke.ts tts",
     "smoke:stt": "bun run scripts/smoke.ts stt",
-    "smoke:sarvam": "bun run scripts/smoke.ts all"
+    "smoke:sarvam": "bun run scripts/smoke.ts all",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "next": "16.5.3",
@@ -26,6 +27,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

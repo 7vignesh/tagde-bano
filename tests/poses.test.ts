@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { GESTURES } from "@/lib/character/gestures";
 import { NEUTRAL, blendPose, mouthLevel, targetPose, type Mood } from "@/lib/scene/poses";
 
-const MOODS: Mood[] = ["idle", "listening", "thinking", "speaking"];
+const MOODS: Mood[] = ["idle", "listening", "thinking", "speaking", "greeting"];
 
 describe("targetPose", () => {
   it("produces finite values for every mood, gesture and time", () => {
@@ -91,5 +91,14 @@ describe("flex", () => {
     const p = targetPose("speaking", "flex", 0);
     expect(p.leftTwist).toBeGreaterThan(1.2);
     expect(p.rightTwist).toBeGreaterThan(1.2);
+  });
+});
+
+describe("greeting", () => {
+  it("waves the right hand overhead and moves over time", () => {
+    const a = targetPose("greeting", "talk", 0);
+    const b = targetPose("greeting", "talk", 0.15);
+    expect(a.rightShoulderZ).toBeGreaterThan(2);
+    expect(a.rightElbow).not.toBeCloseTo(b.rightElbow, 2);
   });
 });
