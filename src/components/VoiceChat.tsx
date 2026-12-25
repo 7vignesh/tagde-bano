@@ -179,13 +179,15 @@ export function VoiceChat() {
     pressedBySpace.current = false;
   }
 
-  async function respond(audio: Blob) {
+  async function respond(audio: Blob | string) {
     const controller = new AbortController();
     abort.current = controller;
     const { signal } = controller;
     setPhase("thinking");
     try {
-      const said = (await transcribeAudio(audio, language, signal)).trim();
+      setError(undefined);
+      const said =
+        typeof audio === "string" ? audio : (await transcribeAudio(audio, language, signal)).trim();
       if (!said) {
         setError("I did not catch that. Try again.");
         return;
@@ -308,6 +310,23 @@ export function VoiceChat() {
   const last = turns[turns.length - 1];
   const lastReply = last?.role === "assistant" ? last.content : undefined;
   const heard = turns.findLast((t) => t.role === "user")?.content;
+  const plan = me?.habit?.todayPlan;
+  const focus = plan?.kind === "workout" ? plan.focus : null;
+  const hindi = language === "hi-IN";
+  const prompts =
+    plan?.kind === "rest" && !heard
+      ? ["How do I recover?", "Plan tomorrow?", "Gym joke?"]
+      : !heard && !focus
+        ? hindi
+          ? ["Chest day hai", "Form tips?", "Gym joke suna"]
+          : ["It's chest day", "Form tips?", "Gym joke?"]
+        : /chest|चेस्ट/i.test(heard ?? focus ?? "")
+          ? hindi
+            ? ["Back karun?", "Dumbbell tips?", "Warm-up?"]
+            : ["Back instead?", "Dumbbell tips?", "Warm-up?"]
+          : hindi
+            ? ["Aaj ka plan?", "Aur bata", "Kya yaad hai?"]
+            : ["Today's plan?", "Tell me more", "What do you remember?"];
   // A check-in line replaces the last reply until the next turn.
   const bubble =
     phase === "thinking" ? undefined : celebrating ? greeting : (lastReply ?? greeting);
@@ -330,7 +349,7 @@ export function VoiceChat() {
         <div>
           <h1 className="text-xl font-black tracking-tight drop-shadow sm:text-3xl">Tagde Bano</h1>
           <p className="hidden text-sm text-white/80 sm:block">
-            Your gym bro who makes sure you show up.
+            Your gym buddy. Ask about lifts, form or today’s plan.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -381,7 +400,7 @@ export function VoiceChat() {
                 <p
                   key={bubble}
                   data-testid="speech-bubble"
-                  className="max-w-md animate-[pop_180ms_ease-out] rounded-2xl rounded-bl-sm bg-white px-3.5 py-2 text-center text-base leading-snug font-medium text-neutral-900 shadow-lg sm:px-4 sm:py-3 sm:text-lg"
+                  className="max-w-md animate-[pop_180ms_ease-out] rounded-2xl border border-white/15 bg-zinc-950/80 px-3.5 py-2 text-center text-base leading-snug font-medium text-white shadow-lg backdrop-blur-md sm:px-4 sm:py-3 sm:text-lg"
                   aria-live="polite"
                 >
                   {bubble}
@@ -394,8 +413,21 @@ export function VoiceChat() {
               {error}
             </p>
           )}
-          {me?.enabled && me.habit && phase === "idle" && (
-            <CommitmentCard habit={me.habit} onHabit={onHabit} onCheckedIn={onCheckedIn} />
+          {phase === "idle" && (
+            <div role="group" aria-label="Ask your gym buddy" className="flex flex-wrap justify-center gap-1.5">
+              {prompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => {
+                    if (!starting.current) void respond(prompt);
+                  }}
+                  className="min-h-10 rounded-full border border-white/20 bg-zinc-900/90 px-3 text-xs font-medium text-white transition-colors hover:border-orange-400 hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-orange-300 sm:text-sm"
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
           )}
           <button
             type="button"
@@ -420,6 +452,20 @@ export function VoiceChat() {
             {LABEL[phase]}
             {phase === "idle" && <span className="pointer-coarse:hidden"> or hold Space</span>}
           </p>
+          {me?.enabled && me.habit && phase === "idle" && (
+            <details className="w-full text-center">
+              <summary className="mx-auto w-fit cursor-pointer rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-orange-200 hover:bg-white/15">
+                {plan?.kind === "rest"
+                  ? "Today · Rest day"
+                  : plan
+                    ? ["Today", focus || "Workout", plan.time].filter(Boolean).join(" · ")
+                    : "My plan & check-in"}
+              </summary>
+              <div className="mt-2 flex justify-center">
+                <CommitmentCard habit={me.habit} onHabit={onHabit} onCheckedIn={onCheckedIn} />
+              </div>
+            </details>
+          )}
           {me && <MemoryPanel me={me} onChange={refreshMe} />}
         </div>
       </section>
