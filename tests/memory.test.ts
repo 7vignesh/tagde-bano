@@ -70,7 +70,7 @@ describe("buildMemoryContext", () => {
     expect(ctx).toContain("- Trains after work");
     expect(ctx).toContain("Thu done");
     expect(ctx).toContain("Today's plan: Legs at 19:00");
-    expect(ctx).toContain("Hype it up");
+    expect(ctx).toContain("Bring it up only if relevant");
   });
 
   it("does not push when they already went today", () => {
@@ -86,17 +86,17 @@ describe("buildMemoryContext", () => {
     expect(ctx).not.toMatch(/guilt-trip|lazy/i);
   });
 
-  it("follows up on yesterday's missed plan kindly", () => {
+  it("treats yesterday's unlogged plan as an unknown outcome", () => {
     const ctx = buildMemoryContext(
       [],
       habit([], [{ date: "2026-12-24", kind: "workout", focus: "Chest", time: "18:00" }]),
     );
     expect(ctx).toContain("Yesterday they planned Chest at 18:00");
-    expect(ctx).toContain("never guilt");
+    expect(ctx).toContain("The outcome is unknown");
   });
 
-  it("asks for a concrete plan when there is none", () => {
-    expect(buildMemoryContext([], habit([]))).toContain("concrete commitment");
+  it("offers planning when the user asks", () => {
+    expect(buildMemoryContext([], habit([]))).toContain("If they ask to make a plan");
   });
 
   it("asks whether they went once the planned time has passed", () => {

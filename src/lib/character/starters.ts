@@ -84,6 +84,22 @@ const lines: Record<LanguageCode, readonly [string, string, string, string, stri
 
 const chestTopic = /\bchest\b|चेस्ट|চেস্ট|ચેસ્ટ|ಚೆಸ್ಟ್|ചെസ്റ്റ്|ଚେଷ୍ଟ|ਚੈਸਟ|செஸ்ட்|చెస్ట్/i;
 
+export function isChestToBackSwitch(language: LanguageCode, previous: string, latest: string) {
+  const [chest, back] = lines[language];
+  const before = previous.normalize("NFKC").trim().toLowerCase();
+  const after = latest.normalize("NFKC").trim().toLowerCase();
+  // Positive matches for common spoken Hindi and English plans. Symptoms and
+  // comparisons are left to the main prompt, which has the full conversation.
+  const chestPlan =
+    /\b(?:it's chest day|chest day today|(?:let's (?:do|train)|i'm training) chest)\b|(?:\bchest\b|चेस्ट|चैस्ट)\s+(?:मारेंगे|करेंगे|करते हैं|डे है|maarenge|marenge|karenge)/i;
+  const backSwitch =
+    /^(?:(?:actually|अच्छा|वैसे|नहीं)[,\s]+)?(?:आज|aaj)?\s*(?:back|बैक)\s+(?:करते हैं|करेंगे|मारेंगे|करूँ|करूं|karte hain|karenge|instead\b)|^(?:(?:actually|okay)[,\s]+)?(?:let's (?:do|train) back|switch to back)\b/i;
+  return (
+    (before === chest.toLowerCase() || chestPlan.test(before)) &&
+    (after === back.toLowerCase() || backSwitch.test(after))
+  );
+}
+
 export function conversationStarters(language: LanguageCode, heard?: string, plan?: Plan | null) {
   const [chest, back, form, joke, recovery] = lines[language];
   const topic = heard ?? (plan?.kind === "workout" ? plan.focus : "");

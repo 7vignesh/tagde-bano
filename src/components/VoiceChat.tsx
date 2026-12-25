@@ -27,7 +27,7 @@ const LABEL: Record<Phase, string> = {
   idle: "Tap the mic to talk",
   recording: "Listening... tap again when you're done",
   thinking: "Thinking...",
-  speaking: "Tap to interrupt",
+  speaking: "Tap to interrupt and talk",
 };
 
 const MIC_LABEL: Record<Phase, string> = {
@@ -39,6 +39,7 @@ const MIC_LABEL: Record<Phase, string> = {
 
 /** Seconds the opening wave plays before settling into idle. */
 const GREETING_MS = 3200;
+const MAX_RECORDING_MS = 15_000;
 
 export function VoiceChat() {
   const [language, setLanguage] = useState<LanguageCode>("hi-IN");
@@ -46,6 +47,7 @@ export function VoiceChat() {
   const [error, setError] = useState<string>();
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const recorder = useRef<MediaRecorder>(undefined);
+  const recordingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const abort = useRef<AbortController>(undefined);
   const audioEl = useRef<HTMLAudioElement>(undefined);
   const audioUrl = useRef<string>(undefined);
@@ -101,6 +103,7 @@ export function VoiceChat() {
   useEffect(
     () => () => {
       abort.current?.abort();
+      clearTimeout(recordingTimer.current);
       stopPlayback();
       const rec = recorder.current;
       if (rec?.state === "recording") {
@@ -163,17 +166,33 @@ export function VoiceChat() {
       return;
     }
     const chunks: Blob[] = [];
-    const rec = new MediaRecorder(stream);
+    let rec: MediaRecorder;
+    try {
+      rec = new MediaRecorder(stream);
+      rec.start();
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      setError("Could not start recording. Try the mic again.");
+      return;
+    }
     rec.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
     rec.onstop = () => {
+      clearTimeout(recordingTimer.current);
       recorder.current = undefined;
       stream.getTracks().forEach((t) => t.stop());
-      void respond(new Blob(chunks, { type: rec.mimeType }));
+      const audio = new Blob(chunks, { type: rec.mimeType });
+      if (audio.size) void respond(audio);
+      else {
+        setPhase("idle");
+        setError("I didn't catch that. Try the mic again.");
+      }
     };
     recorder.current = rec;
-    rec.start();
+    recordingTimer.current = setTimeout(() => {
+      if (rec.state === "recording") rec.stop();
+    }, MAX_RECORDING_MS);
     setPhase("recording");
     setGreeting(undefined);
     // Space released before the mic opened: send straight away.
@@ -206,10 +225,12 @@ export function VoiceChat() {
         // over without repeating anything. Failures mid-speech are shown instead.
         if (signal.aborted || !(e instanceof ReplyStreamError) || !e.beforeSpeech) throw e;
         const { reply, gesture } = await askCharacter(history, language, signal);
-        setTurns([...history, { role: "assistant", content: reply }]);
         setGesture(gesture);
         const wav = await speak(reply, language, signal);
-        await play(wav, signal);
+        if (!signal.aborted) {
+          setTurns([...history, { role: "assistant", content: reply }]);
+          await play(wav, signal);
+        }
       }
       // Memory is written server-side after the reply, so refresh once playback ends.
       void refreshMe();
@@ -229,7 +250,7 @@ export function VoiceChat() {
    */
   async function streamedTurn(history: ChatTurn[], signal: AbortSignal) {
     const events = await streamReply(history, language, signal);
-    const clips: Blob[] = [];
+    const clips: { text: string; audio: Blob }[] = [];
     let said = "";
     let playing: Promise<void> | undefined;
     let wake: (() => void) | undefined;
@@ -239,7 +260,10 @@ export function VoiceChat() {
       for (let i = 0; ; i++) {
         while (i >= clips.length && !ended) await new Promise<void>((r) => (wake = r));
         if (i >= clips.length || signal.aborted) return;
-        await play(clips[i], signal);
+        const { text, audio } = clips[i];
+        said = said ? `${said} ${text}` : text;
+        setTurns([...history, { role: "assistant", content: said }]);
+        await play(audio, signal);
         if (signal.aborted) return;
       }
     };
@@ -249,13 +273,9 @@ export function VoiceChat() {
         if (signal.aborted) return;
         if (e.type === "gesture") setGesture(e.gesture);
         else if (e.type === "sentence") {
-          said = said ? `${said} ${e.text}` : e.text;
-          setTurns([...history, { role: "assistant", content: said }]);
-          clips.push(e.audio);
+          clips.push(e);
           playing ??= player();
           wake?.();
-        } else {
-          setTurns([...history, { role: "assistant", content: e.reply }]);
         }
       }
     } finally {
@@ -306,15 +326,19 @@ export function VoiceChat() {
 
   const pressedBySpace = useRef(false);
   function onMic() {
-    if (phase === "idle") {
-      pressedBySpace.current = spaceHeld.current;
-      void startRecording();
-    } else if (phase === "recording") recorder.current?.stop();
-    else if (phase === "speaking") {
+    if (phase === "recording") {
+      if (recorder.current?.state === "recording") recorder.current.stop();
+      return;
+    }
+    if (phase === "speaking") {
       abort.current?.abort();
       abort.current = undefined;
       stopPlayback();
       setPhase("idle");
+    }
+    if (phase === "idle" || phase === "speaking") {
+      pressedBySpace.current = spaceHeld.current;
+      void startRecording();
     }
   }
 

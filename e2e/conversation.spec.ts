@@ -77,8 +77,10 @@ test.describe("conversation", () => {
     await page.goto("/");
     await talk(page);
     await page.getByRole("button", { name: "Interrupt" }).click();
-    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
-    await talk(page);
+    const stop = page.getByRole("button", { name: "Stop and send" });
+    await expect(stop).toBeVisible();
+    await page.waitForTimeout(600);
+    await stop.click();
     await expect(page.getByRole("button", { name: "Interrupt" })).toBeVisible();
   });
 
@@ -224,8 +226,17 @@ test.describe("streamed reply", () => {
     await page.goto("/");
     await talk(page);
     await page.getByRole("button", { name: "Interrupt" }).click();
-    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop and send" })).toBeVisible();
     await page.waitForTimeout(1500);
     expect(await page.evaluate(() => (window as unknown as { __plays: number }).__plays)).toBe(1);
+    await expect(page.getByTestId("speech-bubble")).not.toContainText("Neeche");
+  });
+
+  test("budget denial does not start the paid fallback", async ({ page, api }) => {
+    api.stream = "budget";
+    await page.goto("/");
+    await talk(page);
+    await expect(appAlert(page)).toContainText("Live voice is unavailable");
+    expect(api.requests.map((r) => r.path)).toEqual(["transcribe", "reply"]);
   });
 });

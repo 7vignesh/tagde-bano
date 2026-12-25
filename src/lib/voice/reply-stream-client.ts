@@ -115,7 +115,10 @@ export async function streamReply(
   });
   if (!res.ok || !res.body) {
     const body = await res.json().catch(() => undefined);
-    throw new ReplyStreamError(body?.error?.message ?? "Something went wrong. Try again.", true);
+    throw new ReplyStreamError(
+      body?.error?.message ?? "Something went wrong. Try again.",
+      res.status >= 500,
+    );
   }
   return parseReplyEvents(res.body);
 }

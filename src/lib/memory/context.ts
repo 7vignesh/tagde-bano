@@ -14,13 +14,13 @@ function nudge(h: Habit): string {
     case "rest-today":
       return "Today is their planned rest day. Back it fully: rest is part of training. Suggest water, sleep or a light walk only if they ask.";
     case "missed-yesterday":
-      return `Yesterday they planned ${describePlan(f.plan)} and it did not happen. Mention it once, lightly and with humour, never guilt. Then help them set a small, realistic plan for today.`;
+      return `Yesterday they planned ${describePlan(f.plan)}. The outcome is unknown. If relevant, ask once how it went and accept their answer.`;
     case "today-planned":
       return f.overdue
         ? `Their plan today was ${describePlan(f.plan)} and that time has passed. Ask, playfully, whether they went. If not, help them pick a new time or a shorter session.`
-        : `Their plan today is ${describePlan(f.plan)}. Hype it up and hold them to it.`;
+        : `Their plan today is ${describePlan(f.plan)}. Bring it up only if relevant.`;
     case "no-plan":
-      return "No plan for today yet. Steer the chat towards a concrete commitment: what, and what time. Keep it small for beginners. A rest day is a valid answer.";
+      return "If they ask to make a plan, help narrow it down to an activity and a time. A rest day is valid.";
   }
 }
 

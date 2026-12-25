@@ -1,4 +1,5 @@
 import { errorResponse, invalidRequest, languageSchema } from "@/lib/api/respond";
+import { admitVoice, voiceBudgetResponse, voiceCost } from "@/lib/api/voice-budget";
 import { loadSarvamConfig } from "@/lib/config/env";
 import { transcribe } from "@/lib/sarvam/stt";
 
@@ -17,6 +18,8 @@ export async function POST(request: Request): Promise<Response> {
   if (audio.size > MAX_AUDIO_BYTES) return invalidRequest("Audio is too large.");
   const language = languageSchema.safeParse(form.get("language"));
   if (!language.success) return invalidRequest("Unsupported language.");
+  const admission = await admitVoice(request, "recording", voiceCost.recording);
+  if (!admission.allowed) return voiceBudgetResponse(admission);
   const name = audio instanceof File && audio.name ? audio.name : "audio.webm";
 
   try {
@@ -25,8 +28,10 @@ export async function POST(request: Request): Promise<Response> {
       { audio, filename: name, language: language.data },
       { signal: request.signal },
     );
-    return Response.json({ transcript: r.transcript, languageCode: r.languageCode });
+    return admission.withSession(
+      Response.json({ transcript: r.transcript, languageCode: r.languageCode }),
+    );
   } catch (e) {
-    return errorResponse(e);
+    return admission.withSession(errorResponse(e));
   }
 }

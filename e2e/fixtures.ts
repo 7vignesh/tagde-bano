@@ -47,7 +47,7 @@ export interface MockState {
    * "http" fails with 503 before streaming, "before-speech" sends an error
    * event before any sentence, "mid-speech" fails after the first sentence.
    */
-  stream: "ok" | "http" | "before-speech" | "mid-speech";
+  stream: "ok" | "http" | "before-speech" | "mid-speech" | "budget";
   audioSeconds: number;
   requests: { path: string; body: unknown }[];
 }
@@ -136,6 +136,7 @@ export const test = base.extend<{ api: MockState }>({
       const body = route.request().postDataJSON();
       state.requests.push({ path: "reply", body });
       if (state.stream === "http") return route.fulfill(err(503, "Busy"));
+      if (state.stream === "budget") return route.fulfill(err(429, "Live voice is unavailable"));
       if (state.fail.chat)
         return route.fulfill(err(state.fail.chat, "Too many requests. Try again in a moment."));
       const line = (o: object) => `${JSON.stringify(o)}\n`;
