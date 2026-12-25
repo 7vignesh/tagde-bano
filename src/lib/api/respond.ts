@@ -35,6 +35,12 @@ const MESSAGE: Record<SarvamErrorKind, string> = {
   invalid_response: "The speech service sent an unexpected response.",
 };
 
+/** Kind and user-safe message for any error, for streamed responses that cannot change status. */
+export function publicError(error: unknown): { kind: string; message: string } {
+  if (error instanceof SarvamError) return { kind: error.kind, message: MESSAGE[error.kind] };
+  return { kind: "internal", message: "Something went wrong." };
+}
+
 export function errorResponse(error: unknown): Response {
   if (error instanceof SarvamError) {
     return Response.json(

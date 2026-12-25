@@ -40,6 +40,110 @@ function kindForStatus(status: number): SarvamErrorKind {
   return "bad_request";
 }
 
+function requestSignal(options: RequestOptions & { defaultTimeoutMs: number }) {
+  const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? options.defaultTimeoutMs);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+  return { signal, timeoutSignal };
+}
+
+/** Cancellation, timeout or network failure, in that order of precedence. */
+export function transportError(
+  service: Exclude<SarvamService, "config">,
+  caller: AbortSignal | undefined,
+  timeout: AbortSignal,
+): SarvamError {
+  if (caller?.aborted) {
+    return new SarvamError({ service, kind: "aborted", message: "Request was cancelled." });
+  }
+  if (timeout.aborted) {
+    return new SarvamError({ service, kind: "timeout", message: "Sarvam request timed out." });
+  }
+  return new SarvamError({
+    service,
+    kind: "network",
+    message: "Could not reach Sarvam (network error).",
+  });
+}
+
+function httpError(
+  service: Exclude<SarvamService, "config">,
+  status: number,
+  json: unknown,
+  retryAfter: string | null,
+  secrets: string[],
+): SarvamError {
+  const parsed = errorBody.safeParse(json);
+  const err = parsed.success ? parsed.data.error : undefined;
+  const upstream = err?.message
+    ? redact(err.message, secrets).slice(0, MAX_UPSTREAM_MESSAGE)
+    : undefined;
+  const seconds = retryAfter ? Number(retryAfter) : NaN;
+  return new SarvamError({
+    service,
+    kind: kindForStatus(status),
+    status,
+    code: err?.code,
+    requestId: err?.request_id ?? undefined,
+    retryAfterSeconds: Number.isFinite(seconds) ? seconds : undefined,
+    message: `Sarvam ${service} request failed (HTTP ${status})${upstream ? `: ${upstream}` : ""}`,
+  });
+}
+
+/**
+ * POST that returns the response body as a stream once a 2xx status arrives.
+ * Non-2xx responses throw the same sanitized errors as sarvamPost. The
+ * timeout covers the whole exchange, including reading the body.
+ */
+export async function sarvamPostStream(
+  config: SarvamConfig,
+  service: Exclude<SarvamService, "config">,
+  path: string,
+  payload: { body: string; headers?: Record<string, string> },
+  options: RequestOptions & { defaultTimeoutMs: number },
+): Promise<{
+  body: ReadableStream<Uint8Array>;
+  meta: ResponseMeta;
+  /** Maps a failure while reading the body to a sanitized error. */
+  readError: () => SarvamError;
+}> {
+  const { signal, timeoutSignal } = requestSignal(options);
+  const doFetch: FetchLike = options.fetch ?? ((url, init) => fetch(url, init));
+  const started = performance.now();
+  let res: Response;
+  try {
+    res = await doFetch(`${SARVAM_BASE_URL}${path}`, {
+      method: "POST",
+      headers: { "api-subscription-key": config.apiKey, ...payload.headers },
+      body: payload.body,
+      signal,
+    });
+  } catch {
+    throw transportError(service, options.signal, timeoutSignal);
+  }
+  if (res.status < 200 || res.status >= 300 || !res.body) {
+    let json: unknown;
+    try {
+      json = JSON.parse(await res.text());
+    } catch {
+      json = undefined;
+    }
+    if (res.status >= 200 && res.status < 300) {
+      throw new SarvamError({
+        service,
+        kind: "invalid_response",
+        status: res.status,
+        message: "Sarvam returned an empty stream.",
+      });
+    }
+    throw httpError(service, res.status, json, res.headers.get("retry-after"), [config.apiKey]);
+  }
+  return {
+    body: res.body,
+    meta: { status: res.status, latencyMs: Math.round(performance.now() - started) },
+    readError: () => transportError(service, options.signal, timeoutSignal),
+  };
+}
+
 /**
  * One POST to Sarvam. No retries. Returns the parsed JSON body of a 2xx
  * response, or throws a sanitized SarvamError.
@@ -52,8 +156,7 @@ export async function sarvamPost(
   options: RequestOptions & { defaultTimeoutMs: number },
 ): Promise<{ json: unknown; meta: ResponseMeta }> {
   const secrets = [config.apiKey];
-  const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? options.defaultTimeoutMs);
-  const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
+  const { signal, timeoutSignal } = requestSignal(options);
   const doFetch: FetchLike = options.fetch ?? ((url, init) => fetch(url, init));
   const started = performance.now();
 
@@ -71,17 +174,7 @@ export async function sarvamPost(
     retryAfter = res.headers.get("retry-after");
     text = await res.text();
   } catch {
-    if (options.signal?.aborted) {
-      throw new SarvamError({ service, kind: "aborted", message: "Request was cancelled." });
-    }
-    if (timeoutSignal.aborted) {
-      throw new SarvamError({ service, kind: "timeout", message: "Sarvam request timed out." });
-    }
-    throw new SarvamError({
-      service,
-      kind: "network",
-      message: "Could not reach Sarvam (network error).",
-    });
+    throw transportError(service, options.signal, timeoutSignal);
   }
   const latencyMs = Math.round(performance.now() - started);
 
@@ -92,23 +185,7 @@ export async function sarvamPost(
     json = undefined;
   }
 
-  if (status < 200 || status >= 300) {
-    const parsed = errorBody.safeParse(json);
-    const err = parsed.success ? parsed.data.error : undefined;
-    const upstream = err?.message
-      ? redact(err.message, secrets).slice(0, MAX_UPSTREAM_MESSAGE)
-      : undefined;
-    const seconds = retryAfter ? Number(retryAfter) : NaN;
-    throw new SarvamError({
-      service,
-      kind: kindForStatus(status),
-      status,
-      code: err?.code,
-      requestId: err?.request_id ?? undefined,
-      retryAfterSeconds: Number.isFinite(seconds) ? seconds : undefined,
-      message: `Sarvam ${service} request failed (HTTP ${status})${upstream ? `: ${upstream}` : ""}`,
-    });
-  }
+  if (status < 200 || status >= 300) throw httpError(service, status, json, retryAfter, secrets);
 
   if (json === undefined) {
     throw new SarvamError({

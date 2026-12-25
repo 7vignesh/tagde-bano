@@ -18,7 +18,8 @@ test.describe("conversation", () => {
     await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible({
       timeout: 10_000,
     });
-    expect(api.requests.map((r) => r.path)).toEqual(["transcribe", "chat", "speak"]);
+    // Streamed path: one request for reply and speech.
+    expect(api.requests.map((r) => r.path)).toEqual(["transcribe", "reply"]);
   });
 
   test("sends the chosen language to every stage and locks the selector while busy", async ({
@@ -33,7 +34,7 @@ test.describe("conversation", () => {
     await expect(page.getByRole("button", { name: "Interrupt" })).toBeVisible();
     await expect(page.getByLabel("Language")).toBeDisabled();
     const langs = api.requests.map((r) => (r.body as { language?: string }).language);
-    expect(langs).toEqual(["ta-IN", "ta-IN", "ta-IN"]);
+    expect(langs).toEqual(["ta-IN", "ta-IN"]);
   });
 
   test("tapping while he speaks interrupts and allows a new turn", async ({ page, api }) => {
@@ -61,7 +62,6 @@ test.describe("conversation", () => {
     for (const [stage, status, message] of [
       ["transcribe", 502, "STT failed"],
       ["chat", 429, "Too many requests"],
-      ["speak", 504, "TTS failed"],
     ] as const) {
       test(`${stage} ${status}`, async ({ page, api }) => {
         api.fail[stage] = status;
@@ -112,4 +112,85 @@ test("a double tap while the mic opens starts only one recording", async ({ page
   expect(await page.evaluate(() => (window as unknown as { __gum: number }).__gum)).toBe(1);
   await page.getByRole("button", { name: "Stop and send" }).click();
   await expect(page.getByText(api.reply)).toBeVisible();
+});
+
+test.describe("streamed reply", () => {
+  test("plays both sentences in order and shows the full reply", async ({ page, api }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __plays: number };
+      w.__plays = 0;
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        w.__plays++;
+        return play.call(this);
+      };
+    });
+    await page.goto("/");
+    await talk(page);
+    await expect(page.getByTestId("speech-bubble")).toHaveText(api.reply);
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible({
+      timeout: 10_000,
+    });
+    expect(await page.evaluate(() => (window as unknown as { __plays: number }).__plays)).toBe(2);
+  });
+
+  for (const mode of ["http", "before-speech"] as const) {
+    test(`falls back to the one-shot path when streaming fails (${mode})`, async ({
+      page,
+      api,
+    }) => {
+      api.stream = mode;
+      await page.goto("/");
+      await talk(page);
+      await expect(page.getByTestId("speech-bubble")).toHaveText(api.reply);
+      await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible({
+        timeout: 10_000,
+      });
+      await expect(appAlert(page)).toHaveCount(0);
+      expect(api.requests.map((r) => r.path)).toEqual(["transcribe", "reply", "chat", "speak"]);
+    });
+  }
+
+  test("a failure mid-speech does not repeat what was said, and shows an error", async ({
+    page,
+    api,
+  }) => {
+    api.stream = "mid-speech";
+    await page.goto("/");
+    await talk(page);
+    await expect(appAlert(page)).toContainText("Speech cut out");
+    await expect(page.getByTestId("speech-bubble")).toHaveText(
+      "Haan bhai, chest toh kal bhi maari thi.",
+    );
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    expect(api.requests.map((r) => r.path)).toEqual(["transcribe", "reply"]);
+  });
+
+  test("the fallback still reports a speech failure", async ({ page, api }) => {
+    api.stream = "http";
+    api.fail.speak = 504;
+    await page.goto("/");
+    await talk(page);
+    await expect(appAlert(page)).toContainText("TTS failed");
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+  });
+
+  test("interrupting during the first sentence stops the second", async ({ page, api }) => {
+    api.audioSeconds = 4;
+    await page.addInitScript(() => {
+      const w = window as unknown as { __plays: number };
+      w.__plays = 0;
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        w.__plays++;
+        return play.call(this);
+      };
+    });
+    await page.goto("/");
+    await talk(page);
+    await page.getByRole("button", { name: "Interrupt" }).click();
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    await page.waitForTimeout(1500);
+    expect(await page.evaluate(() => (window as unknown as { __plays: number }).__plays)).toBe(1);
+  });
 });

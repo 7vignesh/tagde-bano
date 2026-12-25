@@ -33,6 +33,12 @@ export interface MockState {
   fail: Partial<Record<"transcribe" | "chat" | "speak", number>>;
   /** Delay before /api/speak answers, ms. */
   speakDelay: number;
+  /**
+   * How /api/reply (the streamed path) behaves: "ok" streams normally,
+   * "http" fails with 503 before streaming, "before-speech" sends an error
+   * event before any sentence, "mid-speech" fails after the first sentence.
+   */
+  stream: "ok" | "http" | "before-speech" | "mid-speech";
   audioSeconds: number;
   requests: { path: string; body: unknown }[];
 }
@@ -46,6 +52,7 @@ export const test = base.extend<{ api: MockState }>({
       gesture: "facepalm",
       fail: {},
       speakDelay: 0,
+      stream: "ok",
       audioSeconds: 0.6,
       requests: [],
     };
@@ -79,6 +86,39 @@ export const test = base.extend<{ api: MockState }>({
       if (state.fail.chat)
         return route.fulfill(err(state.fail.chat, "Too many requests. Try again in a moment."));
       return route.fulfill({ json: { reply: state.reply, gesture: state.gesture } });
+    });
+    await page.route("**/api/reply", async (route) => {
+      const body = route.request().postDataJSON();
+      state.requests.push({ path: "reply", body });
+      if (state.stream === "http") return route.fulfill(err(503, "Busy"));
+      if (state.fail.chat)
+        return route.fulfill(err(state.fail.chat, "Too many requests. Try again in a moment."));
+      const line = (o: object) => `${JSON.stringify(o)}\n`;
+      if (state.stream === "before-speech") {
+        return route.fulfill({
+          contentType: "application/x-ndjson",
+          body: line({ type: "error", kind: "server", message: "Busy", spoken: false }),
+        });
+      }
+      // Same sentence split as the server: at most two.
+      const sentences = state.reply.match(/[^.!?]+[.!?]+/g)?.map((x) => x.trim()) ?? [state.reply];
+      const audio = silentWav(state.audioSeconds).toString("base64");
+      let out = line({ type: "gesture", gesture: state.gesture });
+      out += line({ type: "sentence", index: 0, text: sentences[0], audio });
+      if (state.stream === "mid-speech") {
+        out += line({
+          type: "error",
+          kind: "server",
+          message: "Speech cut out. Try again.",
+          spoken: true,
+        });
+      } else {
+        sentences.slice(1, 2).forEach((text, i) => {
+          out += line({ type: "sentence", index: i + 1, text, audio });
+        });
+        out += line({ type: "done", reply: sentences.slice(0, 2).join(" ") });
+      }
+      return route.fulfill({ contentType: "application/x-ndjson", body: out });
     });
     await page.route("**/api/speak", async (route) => {
       state.requests.push({ path: "speak", body: route.request().postDataJSON() });

@@ -4,11 +4,12 @@
 - **Phase 1 (done):** voice loop in the browser (mic capture, server routes, playback), language selector.
 - **Phase 2 (done):** persistent memory and habit accountability (Supabase).
 - **Phase 3 (done):** 3D gym and animated character, conversation-driven animation.
-- **Phase 4 (current):** polish, accessibility pass, end-to-end tests, demo.
+- **Phase 4 (done):** polish, accessibility pass, end-to-end tests, demo.
+- **Phase 5 (current, implemented):** voice performance. Stream chat replies and synthesize speech per sentence, so speech starts within 2 s of releasing the mic. Keep gestures, interruption, accuracy and memory. Benchmark before and after with limited live calls, and keep the current path if streaming is less reliable.
 
 ## Performance backlog
 
-- **End-to-end voice latency.** Measured 7.6 s from releasing the mic to speech starting (Phase 1 acceptance, headless Chrome, Hindi). STT, chat and TTS run one after another and TTS waits for the full reply. Candidates: stream chat and TTS, start TTS on the first sentence, overlap work. Phase 3 re-measure (Chrome, GPU): 3.6 s total, of which STT 0.6 s, chat 0.9 s, TTS 1.4 s, decode and start 0.7 s.
+- **End-to-end voice latency.** Measured 7.6 s from releasing the mic to speech starting (Phase 1 acceptance, headless Chrome, Hindi). STT, chat and TTS run one after another and TTS waits for the full reply. Candidates: stream chat and TTS, start TTS on the first sentence, overlap work. Phase 3 re-measure (Chrome, GPU): 3.6 s total, of which STT 0.6 s, chat 0.9 s, TTS 1.4 s, decode and start 0.7 s. **Phase 5 (done):** streamed reply. Release-to-speech median went from 3.0 s (2.6 to 3.9 s, 3 live runs) to 1.5 to 1.8 s (1.35 to 2.25 s, 6 live runs).
 
 ## Cost backlog
 

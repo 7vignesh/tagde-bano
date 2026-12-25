@@ -16,6 +16,7 @@ import {
   type MeState,
 } from "@/lib/voice/client";
 import { meterFor, type LevelMeter } from "@/lib/voice/level-meter";
+import { ReplyStreamError, streamReply } from "@/lib/voice/reply-stream-client";
 
 type Phase = "idle" | "recording" | "thinking" | "speaking";
 
@@ -187,17 +188,67 @@ export function VoiceChat() {
       }
       const history = recentTurns([...turns, { role: "user", content: said }]);
       setTurns(history);
-      const { reply, gesture } = await askCharacter(history, language, signal);
-      setTurns([...history, { role: "assistant", content: reply }]);
-      setGesture(gesture);
-      const wav = await speak(reply, language, signal);
-      await play(wav, signal);
+      try {
+        await streamedTurn(history, signal);
+      } catch (e) {
+        // Nothing has been spoken yet, so the original one-shot path can take
+        // over without repeating anything. Failures mid-speech are shown instead.
+        if (signal.aborted || !(e instanceof ReplyStreamError) || !e.beforeSpeech) throw e;
+        const { reply, gesture } = await askCharacter(history, language, signal);
+        setTurns([...history, { role: "assistant", content: reply }]);
+        setGesture(gesture);
+        const wav = await speak(reply, language, signal);
+        await play(wav, signal);
+      }
       // Memory is written server-side after the reply, so refresh once playback ends.
       void refreshMe();
     } catch (e) {
       if (!signal.aborted) setError(e instanceof Error ? e.message : "Something went wrong.");
     } finally {
       if (!signal.aborted) setPhase("idle");
+    }
+  }
+
+  /**
+   * Plays sentences as they arrive. The bubble grows sentence by sentence in
+   * step with the voice, and the gesture starts with the first sentence.
+   */
+  async function streamedTurn(history: ChatTurn[], signal: AbortSignal) {
+    const events = await streamReply(history, language, signal);
+    const clips: Blob[] = [];
+    let said = "";
+    let playing: Promise<void> | undefined;
+    let wake: (() => void) | undefined;
+    let ended = false;
+
+    const player = async () => {
+      for (let i = 0; ; i++) {
+        while (i >= clips.length && !ended) await new Promise<void>((r) => (wake = r));
+        if (i >= clips.length || signal.aborted) return;
+        await play(clips[i], signal);
+        if (signal.aborted) return;
+      }
+    };
+
+    try {
+      for await (const e of events) {
+        if (signal.aborted) return;
+        if (e.type === "gesture") setGesture(e.gesture);
+        else if (e.type === "sentence") {
+          said = said ? `${said} ${e.text}` : e.text;
+          setTurns([...history, { role: "assistant", content: said }]);
+          clips.push(e.audio);
+          playing ??= player();
+          wake?.();
+        } else {
+          setTurns([...history, { role: "assistant", content: e.reply }]);
+        }
+      }
+    } finally {
+      ended = true;
+      wake?.();
+      // Let sentences that already arrived finish before any error is shown.
+      await playing;
     }
   }
 

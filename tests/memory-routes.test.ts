@@ -10,6 +10,7 @@ vi.mock("next/server", () => ({
 
 const { POST: chatRoute } = await import("@/app/api/chat/route");
 const { GET: getMe, PATCH: patchMe, DELETE: deleteMe } = await import("@/app/api/me/route");
+const { POST: replyRoute } = await import("@/app/api/reply/route");
 
 const SESSION_SECRET = "k".repeat(48);
 const SUPABASE = "https://example.supabase.co";
@@ -162,6 +163,55 @@ describe("POST /api/chat with memory", () => {
     expect(dbCalls()).toHaveLength(0);
   });
 
+  it("loads memory and saves the profile in parallel, not one after the other", async () => {
+    const order: string[] = [];
+    let releaseUpsert!: () => void;
+    route = (url, init) => {
+      if (url.hostname === "api.sarvam.ai")
+        return jsonResponse({
+          choices: [{ message: { content: '{"facts":[],"went_to_gym":"none"}' } }],
+        });
+      if (url.pathname === "/rest/v1/profiles" && init.method === "POST") order.push("upsert");
+      if (url.pathname === "/rest/v1/profiles" && url.search.includes("select=")) {
+        order.push("load");
+        return jsonResponse([state]);
+      }
+      return new Response(null, { status: 204 });
+    };
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).includes("/profiles") && init?.method === "POST") {
+        // Hold the upsert open: the load must already have started.
+        await new Promise<void>((r) => (releaseUpsert = r));
+      }
+      return original(input, init);
+    });
+    const done = chatRoute(req("POST", chatBody, cookieFor(ME)));
+    await vi.waitFor(() => expect(order).toContain("load"));
+    releaseUpsert();
+    expect((await done).status).toBe(200);
+  });
+
+  it("a brand-new profile gets an empty memory state and still remembers the turn", async () => {
+    route = (url) => {
+      if (url.hostname === "api.sarvam.ai")
+        return jsonResponse({
+          choices: [
+            { message: { content: '{"facts":[{"text":"Trains at 6am"}],"went_to_gym":"none"}' } },
+          ],
+        });
+      if (url.pathname === "/rest/v1/profiles" && url.search.includes("select="))
+        return jsonResponse([]);
+      return new Response(null, { status: 204 });
+    };
+    const res = await chatRoute(req("POST", chatBody));
+    await Promise.all(pending);
+    expect(res.status).toBe(200);
+    const insert = calls.find((c) => c.url.includes("/memories") && c.init.method === "POST");
+    expect(JSON.parse(insert!.init.body as string)[0].content).toBe("Trains at 6am");
+  });
+
   it("falls back to the default timezone for an invalid one", async () => {
     await chatRoute(req("POST", { ...chatBody, timeZone: "Mars/Olympus" }, cookieFor(ME)));
     const upsert = calls.find((c) => c.init.method === "POST" && c.url.includes("/profiles"));
@@ -221,5 +271,69 @@ describe("/api/me", () => {
     const res = await deleteMe(req("DELETE", undefined, cookieFor(ME)));
     expect(res.status).toBe(503);
     expect(res.headers.get("set-cookie")).toBeNull();
+  });
+});
+
+describe("POST /api/reply with memory", () => {
+  const enc = new TextEncoder();
+  const sseBody = (text: string) =>
+    new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(
+            enc.encode(
+              `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`,
+            ),
+          );
+          c.close();
+        },
+      }),
+    );
+
+  it("uses the memory prompt and feeds the spoken reply, tag-free, to extraction", async () => {
+    route = (url, init) => {
+      if (url.pathname === "/v2/chat/completions") {
+        const sent = JSON.parse(init.body as string);
+        return sent.stream
+          ? sseBody("[cheer] Shabaash bhai, aaj ka kaam ho gaya!")
+          : jsonResponse({
+              choices: [{ message: { content: '{"facts":[],"went_to_gym":"today"}' } }],
+            });
+      }
+      if (url.pathname === "/text-to-speech/stream") return new Response("MP3");
+      if (url.pathname === "/rest/v1/profiles" && url.search.includes("select="))
+        return jsonResponse([state]);
+      return new Response(null, { status: 204 });
+    };
+    const res = await replyRoute(req("POST", chatBody, cookieFor(ME)));
+    const events = (await res.text())
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    await Promise.all(pending);
+    expect(events.at(-1)).toEqual({ type: "done", reply: "Shabaash bhai, aaj ka kaam ho gaya!" });
+
+    const sarvamCalls = calls.filter((c) => c.url.includes("api.sarvam.ai/v2/chat"));
+    const main = JSON.parse(sarvamCalls[0].init.body as string);
+    expect(main.messages[0].content).toContain("- Trains after work");
+    const extraction = JSON.parse(sarvamCalls[1].init.body as string).messages[1].content;
+    expect(extraction).toContain("Character: Shabaash bhai, aaj ka kaam ho gaya!");
+    expect(extraction).not.toContain("[cheer]");
+    const visit = calls.find((c) => c.url.includes("/gym_visits"));
+    expect(visit).toBeDefined();
+    expect(new Set(profileFilters())).toEqual(new Set([`eq.${ME}`]));
+  });
+
+  it("does not remember a reply that failed", async () => {
+    route = (url) => {
+      if (url.pathname === "/v2/chat/completions")
+        return jsonResponse({ error: { message: "x" } }, 503);
+      if (url.pathname === "/rest/v1/profiles" && url.search.includes("select="))
+        return jsonResponse([state]);
+      return new Response(null, { status: 204 });
+    };
+    await (await replyRoute(req("POST", chatBody, cookieFor(ME)))).text();
+    await Promise.all(pending);
+    expect(calls.filter((c) => c.url.includes("api.sarvam.ai"))).toHaveLength(1);
   });
 });

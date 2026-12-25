@@ -39,3 +39,11 @@ Verified against https://docs.sarvam.ai on the day Phase 0 was written.
 - **Reply length:** the server keeps at most two sentences and 220 characters, cutting only at sentence ends. Short replies keep the conversation snappy and TTS cheap.
 - **Input:** tap the mic, or hold Space to talk on desktop. A second tap while the mic is opening is ignored, so only one recorder ever runs.
 - **Browser tests:** `bun run test:e2e` (Playwright, installed Chrome, fake mic). Every `/api` route is mocked and the server starts with empty credentials, so no tests reach Sarvam or Supabase. They run serially because Chrome's fake microphone drops recordings when several browsers share it.
+
+## Phase 5: voice performance
+
+- **Streamed reply:** `POST /api/reply` streams the chat completion (`stream: true`) and splits it into sentences as they arrive. Each sentence goes straight to `POST /text-to-speech/stream` (MP3), and the client gets NDJSON events in this order: gesture, sentence (with audio), done. Speech starts after the first sentence instead of after the full reply.
+- **Same output as before:** the gesture tag is held back until it is complete and never spoken. Replies keep the same two-sentence and 220-character limits as `trimForSpeech` (unit tested against each other). Memory extraction gets the same tag-free spoken text.
+- **Parallel memory lookup:** the profile upsert and the memory load run at the same time. They were about 0.6 to 1.0 s of waiting before the chat call.
+- **Reliability:** if the stream fails before any speech (HTTP error, error event, malformed or early end), the client silently uses the verified `/api/chat` + `/api/speak` path, so nothing is heard twice. A failure after speech has started shows an error instead of repeating. Interrupting cancels the stream and any queued sentence.
+- **Measured (release mic to speech starting, live Sarvam and Supabase, Chrome with GPU):** before, 2.6 / 3.0 / 3.9 s. After, 1.35 / 1.49 / 1.67 / 1.79 / 2.25 s, plus one run at 4.3 s before the memory change. Most remaining time is STT (about 0.4 to 0.6 s) and the first sentence's TTS (about 0.4 to 0.7 s).
