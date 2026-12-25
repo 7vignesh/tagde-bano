@@ -9,6 +9,7 @@ test.describe("daily commitments", () => {
   }) => {
     await page.goto("/");
     await ready(page);
+    await page.getByText("Plan & progress", { exact: true }).click();
     await expect(card(page)).toContainText("What's the plan today?");
     await card(page).getByRole("button", { name: "Make a promise" }).click();
 
@@ -41,6 +42,7 @@ test.describe("daily commitments", () => {
     api.plans = [{ date: "2026-12-25", kind: "workout", focus: "Chest", time: "07:00" }];
     await page.goto("/");
     await ready(page);
+    await page.getByText("Plan & progress", { exact: true }).click();
     await expect(card(page)).toContainText("Chest at 07:00");
     await card(page).getByRole("button", { name: "Reschedule" }).click();
     const sheet = page.getByRole("form", { name: "Plan for today" });
@@ -58,6 +60,7 @@ test.describe("daily commitments", () => {
     api.visits = ["2026-12-23", "2026-12-24"];
     await page.goto("/");
     await ready(page);
+    await page.getByText("Plan & progress", { exact: true }).click();
     await card(page).getByRole("button", { name: "Make a promise" }).click();
     await page
       .getByRole("form", { name: "Plan for today" })
@@ -76,6 +79,7 @@ test.describe("daily commitments", () => {
     api.plans = [{ date: "2026-12-24", kind: "workout", focus: "Back", time: "18:00" }];
     await page.goto("/");
     await ready(page);
+    await page.getByText("Plan & progress", { exact: true }).click();
     await expect(page.getByTestId("speech-bubble")).toContainText("Back (18:00)");
     await expect(page.getByTestId("speech-bubble")).not.toHaveText(/lazy|shame|fail/i);
     await expect(card(page)).toContainText("Yesterday: Back at 18:00. Did you go?");
@@ -89,6 +93,7 @@ test.describe("daily commitments", () => {
     api.plans = [{ date: "2026-12-25", kind: "workout", focus: null, time: "08:00" }];
     await page.goto("/");
     await ready(page);
+    await page.getByText("Plan & progress", { exact: true }).click();
     await expect(card(page)).toContainText("Did it happen?");
     await expect(card(page).getByRole("button", { name: "Yes, done" })).toBeVisible();
   });
@@ -100,6 +105,7 @@ test.describe("daily commitments", () => {
     api.visits = ["2026-12-25"];
     await page.goto("/");
     await ready(page);
+    await page.getByText("Plan & progress", { exact: true }).click();
     await card(page).getByRole("button", { name: "Plan tomorrow" }).click();
     const sheet = page.getByRole("form", { name: "Plan for tomorrow" });
     await sheet.getByRole("button", { name: "Arms" }).click();
@@ -122,6 +128,7 @@ test.describe("daily commitments", () => {
     api.audioSeconds = 2;
     await page.goto("/");
     await ready(page);
+    await page.getByText("Plan & progress", { exact: true }).click();
     await expect(card(page)).toBeVisible();
     await page.getByRole("button", { name: "Start talking" }).click();
     await expect(card(page)).toHaveCount(0);
@@ -131,6 +138,7 @@ test.describe("daily commitments", () => {
     api.visits = ["2026-12-24"];
     await page.goto("/");
     await ready(page);
+    await page.getByText("Plan & progress", { exact: true }).click();
     const days = card(page).getByRole("list", { name: "Last 7 days" }).getByRole("listitem");
     await expect(days).toHaveCount(7);
     await expect(days.last()).toHaveAttribute("aria-label", "Friday (today): nothing planned");

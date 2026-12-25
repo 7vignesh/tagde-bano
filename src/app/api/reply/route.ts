@@ -1,5 +1,6 @@
 import { chatBodySchema, prepareChatTurn } from "@/lib/api/chat-turn";
 import { errorResponse, invalidRequest, publicError } from "@/lib/api/respond";
+import { admitVoice, voiceBudgetResponse, voiceCost } from "@/lib/api/voice-budget";
 import { ReplyStream } from "@/lib/character/reply-stream";
 import { chatStream } from "@/lib/sarvam/chat-stream";
 import { SarvamError } from "@/lib/sarvam/errors";
@@ -45,20 +46,28 @@ async function readAll(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
 export async function POST(request: Request): Promise<Response> {
   const body = chatBodySchema.safeParse(await request.json().catch(() => undefined));
   if (!body.success) return invalidRequest("Invalid chat request.");
+  const admission = await admitVoice(request, "reply", voiceCost.streamed);
+  if (!admission.allowed) return voiceBudgetResponse(admission);
 
   let turn;
   try {
-    turn = await prepareChatTurn(request, body.data);
+    turn = await prepareChatTurn(request, body.data, admission.session);
   } catch (e) {
-    return errorResponse(e);
+    return admission.withSession(errorResponse(e));
   }
   const { sarvam, language } = turn;
-  const signal = request.signal;
+  const disconnect = new AbortController();
+  const signal = AbortSignal.any([request.signal, disconnect.signal]);
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream<Uint8Array>({
+    cancel() {
+      disconnect.abort();
+    },
     async start(controller) {
-      const send = (e: Event) => controller.enqueue(encoder.encode(`${JSON.stringify(e)}\n`));
+      const send = (e: Event) => {
+        if (!signal.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(e)}\n`));
+      };
       const reply = new ReplyStream();
       const spoken: string[] = [];
       let sentGesture = false;
@@ -109,11 +118,13 @@ export async function POST(request: Request): Promise<Response> {
           { language, messages: turn.messages, system: turn.system },
           { signal },
         )) {
-          queue(reply.push(delta));
           // Stop reading once speech failed or the reply hit its limit.
-          if (failed || reply.full) break;
+          if (signal.aborted || failed) break;
+          queue(reply.push(delta));
+          if (reply.full) break;
         }
-        queue(reply.flush());
+        if (signal.aborted) return;
+        if (!failed) queue(reply.flush());
         if (spoken.length === 0) {
           throw new SarvamError({
             service: "chat",
@@ -122,6 +133,7 @@ export async function POST(request: Request): Promise<Response> {
           });
         }
         await chain;
+        if (signal.aborted) return;
         const full = spoken.join(" ");
         turn.remember(full);
         send({ type: "done", reply: full });

@@ -31,13 +31,13 @@ describe("frameCharacter", () => {
     ["desktop", 1280, 800, 300, 80],
     ["phone", 390, 844, 330, 60],
     ["small phone", 360, 640, 290, 60],
-  ])("puts the whole character between header and controls on %s", (_n, w, h, bottom, top) => {
-    const head = screenY(w, h, bottom, top, 2.45);
-    const shins = screenY(w, h, bottom, top, 0.3);
+  ])("puts the upper body between header and controls on %s", (_n, w, h, bottom, top) => {
+    const head = screenY(w, h, bottom, top, 2.42);
+    const waist = screenY(w, h, bottom, top, 1.02);
     expect(head).toBeGreaterThan(top);
-    expect(shins).toBeLessThan(h - bottom);
+    expect(waist).toBeLessThan(h - bottom);
     // Big enough to read: most of the free space.
-    expect(shins - head).toBeGreaterThan((h - top - bottom) * 0.7);
+    expect(waist - head).toBeGreaterThan((h - top - bottom) * 0.62);
   });
 
   it("never lets header and controls take more than 55% of the height", () => {

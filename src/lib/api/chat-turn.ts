@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { z } from "zod";
 import { languageSchema } from "@/lib/api/respond";
-import { buildSystemPrompt } from "@/lib/character/system-prompt";
+import { buildConversationPrompt } from "@/lib/character/system-prompt";
 import { loadSarvamConfig, type SarvamConfig } from "@/lib/config/env";
 import { isValidTimeZone } from "@/lib/habit/dates";
 import { buildHabit } from "@/lib/habit/summary";
@@ -51,6 +51,7 @@ export interface ChatTurn {
 export async function prepareChatTurn(
   request: Request,
   body: z.infer<typeof chatBodySchema>,
+  admittedSession?: ReturnType<typeof ensureSession>,
 ): Promise<ChatTurn> {
   const { language, messages } = body;
   const timezone =
@@ -60,7 +61,9 @@ export async function prepareChatTurn(
   // Memory is best-effort: if the database is unconfigured or down, the
   // character still answers, just without remembering.
   const ctx = tryLoadStore();
-  const session = ctx ? ensureSession(request, ctx.config.sessionSecret) : undefined;
+  const session = ctx
+    ? (admittedSession ?? ensureSession(request, ctx.config.sessionSecret))
+    : undefined;
   let state: ProfileState | undefined;
   if (ctx && session) {
     try {
@@ -80,15 +83,13 @@ export async function prepareChatTurn(
     }
   }
 
-  const system = state
-    ? buildSystemPrompt(
-        language,
-        buildMemoryContext(
-          state.memories,
-          buildHabit(state.visitDates, state.plans, new Date(), timezone),
-        ),
+  const memory = state
+    ? buildMemoryContext(
+        state.memories,
+        buildHabit(state.visitDates, state.plans, new Date(), timezone),
       )
-    : buildSystemPrompt(language);
+    : undefined;
+  const system = buildConversationPrompt(language, messages, memory);
 
   return {
     sarvam,

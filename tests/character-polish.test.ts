@@ -68,7 +68,7 @@ describe("pickGreeting follow-ups", () => {
       0,
     );
     expect(line).toContain("Legs (19:00)");
-    expect(line).toMatch(/no stress|happens/i);
+    expect(line).toMatch(/how did/i);
   });
 
   it("reminds about today's plan, then asks once the time has passed", () => {

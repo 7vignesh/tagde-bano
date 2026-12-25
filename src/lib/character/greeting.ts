@@ -45,14 +45,8 @@ const LINES: Record<Situation, { hi: string[]; en: string[] }> = {
     ],
   },
   missed: {
-    hi: [
-      "Kal ka {plan} plan tha bhai... koi na. Aaj chhota sa kar lete hain?",
-      "Kal {plan} reh gaya? Chill. Aaj ka naya plan bana.",
-    ],
-    en: [
-      "Yesterday's {plan} didn't happen... no stress. Something small today?",
-      "Missed {plan} yesterday? Happens. Let's set today's plan.",
-    ],
+    hi: ["Kal {plan} ka plan tha bhai. Kaisa gaya?", "Kal {plan} hua? Bata, kaisa raha?"],
+    en: ["You had {plan} on the plan yesterday. How did it go?", "How did yesterday's {plan} go?"],
   },
   planned: {
     hi: ["Aaj {plan} ka promise hai. Yaad hai na?", "Aaj {plan}! Main ready hoon, tu?"],

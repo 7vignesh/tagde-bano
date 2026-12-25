@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as transcribeRoute } from "@/app/api/transcribe/route";
 import { POST as chatRoute } from "@/app/api/chat/route";
+import { POST as replyRoute } from "@/app/api/reply/route";
 import { POST as speakRoute } from "@/app/api/speak/route";
+import { buildConversationPrompt } from "@/lib/character/system-prompt";
+import { conversationStarters } from "@/lib/character/starters";
+import { LANGUAGES, type LanguageCode } from "@/lib/sarvam/languages";
 import { FAKE_KEY, jsonResponse } from "./helpers";
 
 const json = (body: unknown) =>
@@ -22,12 +26,118 @@ let upstream: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   vi.stubEnv("SARVAM_API_KEY", FAKE_KEY);
   vi.stubEnv("SUPABASE_URL", "");
+  vi.stubEnv("VOICE_BUDGET_MILLI_CREDITS", "");
   upstream = vi.fn();
   vi.stubGlobal("fetch", upstream);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+describe("workout switch callback", () => {
+  const chest = "भाई, आज chest मारेंगे। पहले कौन सी exercise करूँ?";
+  const back = "Actually, आज back करते हैं। शुरुआत किससे करूँ?";
+  const cue = "Refer to their earlier chest plan and the switch to back in your opening sentence.";
+
+  it("recognizes a short spoken change of plan", () => {
+    expect(
+      buildConversationPrompt("hi-IN", [
+        { role: "user", content: "Chest मारेंगे।" },
+        { role: "user", content: "नहीं, back करेंगे।" },
+      ]),
+    ).toContain(cue);
+  });
+
+  it.each([
+    ["fallback", chatRoute],
+    ["stream", replyRoute],
+  ] as const)(
+    "sends the grounded callback and new-plan cue via the %s path",
+    async (_name, route) => {
+      upstream.mockResolvedValue(new Response(null, { status: 503 }));
+      const res = await route(
+        json({
+          language: "hi-IN",
+          messages: [
+            { role: "user", content: chest },
+            { role: "assistant", content: "Incline dumbbell press से शुरुआत कर।" },
+            { role: "user", content: back },
+          ],
+        }),
+      );
+      await res.text();
+      const system = JSON.parse(upstream.mock.calls[0][1].body).messages[0].content;
+      expect(system).toContain(cue);
+      expect(system).toContain("one practical first step for back");
+    },
+  );
+
+  it.each(Object.keys(LANGUAGES) as LanguageCode[])(
+    "recognizes the localized %s starters",
+    (lang) => {
+      const [first] = conversationStarters(lang);
+      const [second] = conversationStarters(lang, first);
+      expect(
+        buildConversationPrompt(lang, [
+          { role: "user", content: first },
+          { role: "user", content: second },
+        ]),
+      ).toContain(cue);
+    },
+  );
+
+  it.each([
+    ["back pain", chest, "Actually, आज back pain है।"],
+    ["comparison", chest, "Chest और back में क्या फर्क है?"],
+    ["earlier topic already changed", "आज legs करेंगे।", back],
+  ])("avoids implying a chest-to-back switch for %s", (_name, previous, latest) => {
+    expect(
+      buildConversationPrompt("hi-IN", [
+        { role: "user", content: previous },
+        { role: "user", content: latest },
+      ]),
+    ).not.toContain(cue);
+  });
+});
+
+describe("voice budget", () => {
+  const chatRequest = () =>
+    json({ language: "hi-IN", messages: [{ role: "user", content: "hi" }] });
+
+  it.each([
+    ["transcribe", transcribeRoute, () => audioForm(), "recording", 250],
+    ["reply", replyRoute, chatRequest, "reply", 2000],
+    ["chat", chatRoute, chatRequest, "reply", 1500],
+    ["speak", speakRoute, () => json({ text: "chalo", language: "hi-IN" }), "speech", 10],
+  ] as const)(
+    "blocks %s before Sarvam when the budget is exhausted",
+    async (_name, route, request, lane, cost) => {
+      vi.stubEnv("VOICE_BUDGET_MILLI_CREDITS", "200000");
+      vi.stubEnv("SUPABASE_URL", "https://store.example");
+      vi.stubEnv("SUPABASE_SECRET_KEY", "fake-db-key-for-tests-only");
+      vi.stubEnv("SESSION_SECRET", "fake-session-secret-for-tests-only");
+      upstream.mockResolvedValue(jsonResponse("budget"));
+      const res = await route(request());
+      expect(res.status).toBe(429);
+      expect(res.headers.get("set-cookie")).toContain("HttpOnly");
+      expect(await res.json()).toMatchObject({ error: { kind: "voice_budget" } });
+      expect(upstream).toHaveBeenCalledTimes(1);
+      expect(upstream.mock.calls[0][0]).toBe(
+        "https://store.example/rest/v1/rpc/reserve_voice_budget",
+      );
+      expect(JSON.parse(upstream.mock.calls[0][1].body)).toMatchObject({
+        p_lane: lane,
+        p_cost: cost,
+      });
+    },
+  );
+
+  it("blocks production traffic when the budget store is unavailable", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await replyRoute(chatRequest())).status).toBe(429);
+    expect(upstream).not.toHaveBeenCalled();
+  });
 });
 
 describe("POST /api/chat", () => {

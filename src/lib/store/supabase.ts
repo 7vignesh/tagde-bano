@@ -109,6 +109,31 @@ export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
     rows.map((r) => ({ ...r, profile_id: profileId }));
 
   return {
+    async reserveVoiceBudget(
+      profileId: string,
+      lane: "recording" | "reply" | "speech",
+      cost: number,
+      budget: number,
+      limit: number,
+    ) {
+      if (!UUID.test(profileId)) throw new StoreError("Invalid profile id.");
+      const res = await doFetch(`${config.supabaseUrl}/rest/v1/rpc/reserve_voice_budget`, {
+        method: "POST",
+        headers: { apikey: config.supabaseSecretKey, "content-type": "application/json" },
+        body: JSON.stringify({
+          p_profile_id: profileId,
+          p_lane: lane,
+          p_cost: cost,
+          p_budget: budget,
+          p_limit: limit,
+        }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        cache: "no-store",
+      });
+      if (!res.ok) throw new StoreError("Could not reserve voice budget.", res.status);
+      return z.enum(["ok", "budget", "session"]).parse(await res.json());
+    },
+
     /** Creates the profile if needed and records the browser's timezone. */
     async upsertProfile(profileId: string, timezone: string): Promise<void> {
       await scoped("POST", "profiles", profileId, {

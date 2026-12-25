@@ -1,6 +1,40 @@
 import { appAlert, expect, ready, talk, test } from "./fixtures";
 
 test.describe("conversation", () => {
+  test("starters send one turn on a double tap and carry context into the fallback", async ({
+    page,
+    api,
+  }) => {
+    await page.goto("/");
+    await ready(page);
+    await page.getByLabel("Language").selectOption("ta-IN");
+    const starters = page.getByRole("group", { name: "Conversation starters" });
+    await expect(starters.getByRole("button")).toHaveCount(3);
+    const chest = starters.getByRole("button", { name: "இன்னைக்கு செஸ்ட் டே" });
+    await chest.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+    await expect(page.getByTestId("speech-bubble")).toHaveText(api.reply);
+    const back = starters.getByRole("button", { name: "அதுக்குப் பதிலா பேக் பண்ணலாமா?" });
+    await expect(back).toBeEnabled();
+    expect(api.requests.map((r) => r.path)).toEqual(["reply"]);
+
+    api.stream = "before-speech";
+    await back.click();
+    await expect
+      .poll(() => api.requests.map((r) => r.path))
+      .toEqual(["reply", "reply", "chat", "speak"]);
+    expect(api.requests[2].body).toMatchObject({
+      language: "ta-IN",
+      messages: [
+        { role: "user", content: "இன்னைக்கு செஸ்ட் டே" },
+        { role: "assistant", content: api.reply },
+        { role: "user", content: "அதுக்குப் பதிலா பேக் பண்ணலாமா?" },
+      ],
+    });
+  });
+
   test("greets on load, then runs a full voice turn", async ({ page, api }) => {
     api.transcribeDelay = 800;
     await page.goto("/");
@@ -43,8 +77,10 @@ test.describe("conversation", () => {
     await page.goto("/");
     await talk(page);
     await page.getByRole("button", { name: "Interrupt" }).click();
-    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
-    await talk(page);
+    const stop = page.getByRole("button", { name: "Stop and send" });
+    await expect(stop).toBeVisible();
+    await page.waitForTimeout(600);
+    await stop.click();
     await expect(page.getByRole("button", { name: "Interrupt" })).toBeVisible();
   });
 
@@ -190,8 +226,17 @@ test.describe("streamed reply", () => {
     await page.goto("/");
     await talk(page);
     await page.getByRole("button", { name: "Interrupt" }).click();
-    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop and send" })).toBeVisible();
     await page.waitForTimeout(1500);
     expect(await page.evaluate(() => (window as unknown as { __plays: number }).__plays)).toBe(1);
+    await expect(page.getByTestId("speech-bubble")).not.toContainText("Neeche");
+  });
+
+  test("budget denial does not start the paid fallback", async ({ page, api }) => {
+    api.stream = "budget";
+    await page.goto("/");
+    await talk(page);
+    await expect(appAlert(page)).toContainText("Live voice is unavailable");
+    expect(api.requests.map((r) => r.path)).toEqual(["transcribe", "reply"]);
   });
 });

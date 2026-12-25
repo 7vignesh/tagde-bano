@@ -6,6 +6,7 @@ import { CommitmentCard } from "@/components/CommitmentCard";
 import { MemoryPanel } from "@/components/MemoryPanel";
 import type { Gesture } from "@/lib/character/gestures";
 import { pickCheckInLine, pickGreeting } from "@/lib/character/greeting";
+import { conversationStarters } from "@/lib/character/starters";
 import { LANGUAGES, type LanguageCode } from "@/lib/sarvam/languages";
 import {
   askCharacter,
@@ -26,7 +27,7 @@ const LABEL: Record<Phase, string> = {
   idle: "Tap the mic to talk",
   recording: "Listening... tap again when you're done",
   thinking: "Thinking...",
-  speaking: "Tap to interrupt",
+  speaking: "Tap to interrupt and talk",
 };
 
 const MIC_LABEL: Record<Phase, string> = {
@@ -38,6 +39,7 @@ const MIC_LABEL: Record<Phase, string> = {
 
 /** Seconds the opening wave plays before settling into idle. */
 const GREETING_MS = 3200;
+const MAX_RECORDING_MS = 15_000;
 
 export function VoiceChat() {
   const [language, setLanguage] = useState<LanguageCode>("hi-IN");
@@ -45,6 +47,7 @@ export function VoiceChat() {
   const [error, setError] = useState<string>();
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const recorder = useRef<MediaRecorder>(undefined);
+  const recordingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const abort = useRef<AbortController>(undefined);
   const audioEl = useRef<HTMLAudioElement>(undefined);
   const audioUrl = useRef<string>(undefined);
@@ -100,6 +103,7 @@ export function VoiceChat() {
   useEffect(
     () => () => {
       abort.current?.abort();
+      clearTimeout(recordingTimer.current);
       stopPlayback();
       const rec = recorder.current;
       if (rec?.state === "recording") {
@@ -139,7 +143,7 @@ export function VoiceChat() {
   async function startRecording() {
     // A second tap while the mic is opening would start a second recorder and
     // leave the first one's microphone running.
-    if (starting.current) return;
+    if (starting.current || recorder.current || abort.current) return;
     starting.current = true;
     try {
       await openRecorder();
@@ -162,16 +166,33 @@ export function VoiceChat() {
       return;
     }
     const chunks: Blob[] = [];
-    const rec = new MediaRecorder(stream);
+    let rec: MediaRecorder;
+    try {
+      rec = new MediaRecorder(stream);
+      rec.start();
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      setError("Could not start recording. Try the mic again.");
+      return;
+    }
     rec.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
     rec.onstop = () => {
+      clearTimeout(recordingTimer.current);
+      recorder.current = undefined;
       stream.getTracks().forEach((t) => t.stop());
-      void respond(new Blob(chunks, { type: rec.mimeType }));
+      const audio = new Blob(chunks, { type: rec.mimeType });
+      if (audio.size) void respond(audio);
+      else {
+        setPhase("idle");
+        setError("I didn't catch that. Try the mic again.");
+      }
     };
     recorder.current = rec;
-    rec.start();
+    recordingTimer.current = setTimeout(() => {
+      if (rec.state === "recording") rec.stop();
+    }, MAX_RECORDING_MS);
     setPhase("recording");
     setGreeting(undefined);
     // Space released before the mic opened: send straight away.
@@ -179,13 +200,18 @@ export function VoiceChat() {
     pressedBySpace.current = false;
   }
 
-  async function respond(audio: Blob) {
+  async function respond(input: Blob | string) {
+    if (abort.current) return;
     const controller = new AbortController();
     abort.current = controller;
     const { signal } = controller;
     setPhase("thinking");
+    setError(undefined);
+    setGreeting(undefined);
+    setCelebrating(false);
     try {
-      const said = (await transcribeAudio(audio, language, signal)).trim();
+      const said =
+        typeof input === "string" ? input : (await transcribeAudio(input, language, signal)).trim();
       if (!said) {
         setError("I did not catch that. Try again.");
         return;
@@ -199,17 +225,22 @@ export function VoiceChat() {
         // over without repeating anything. Failures mid-speech are shown instead.
         if (signal.aborted || !(e instanceof ReplyStreamError) || !e.beforeSpeech) throw e;
         const { reply, gesture } = await askCharacter(history, language, signal);
-        setTurns([...history, { role: "assistant", content: reply }]);
         setGesture(gesture);
         const wav = await speak(reply, language, signal);
-        await play(wav, signal);
+        if (!signal.aborted) {
+          setTurns([...history, { role: "assistant", content: reply }]);
+          await play(wav, signal);
+        }
       }
       // Memory is written server-side after the reply, so refresh once playback ends.
       void refreshMe();
     } catch (e) {
       if (!signal.aborted) setError(e instanceof Error ? e.message : "Something went wrong.");
     } finally {
-      if (!signal.aborted) setPhase("idle");
+      if (abort.current === controller) {
+        abort.current = undefined;
+        setPhase("idle");
+      }
     }
   }
 
@@ -219,7 +250,7 @@ export function VoiceChat() {
    */
   async function streamedTurn(history: ChatTurn[], signal: AbortSignal) {
     const events = await streamReply(history, language, signal);
-    const clips: Blob[] = [];
+    const clips: { text: string; audio: Blob }[] = [];
     let said = "";
     let playing: Promise<void> | undefined;
     let wake: (() => void) | undefined;
@@ -229,7 +260,10 @@ export function VoiceChat() {
       for (let i = 0; ; i++) {
         while (i >= clips.length && !ended) await new Promise<void>((r) => (wake = r));
         if (i >= clips.length || signal.aborted) return;
-        await play(clips[i], signal);
+        const { text, audio } = clips[i];
+        said = said ? `${said} ${text}` : text;
+        setTurns([...history, { role: "assistant", content: said }]);
+        await play(audio, signal);
         if (signal.aborted) return;
       }
     };
@@ -239,13 +273,9 @@ export function VoiceChat() {
         if (signal.aborted) return;
         if (e.type === "gesture") setGesture(e.gesture);
         else if (e.type === "sentence") {
-          said = said ? `${said} ${e.text}` : e.text;
-          setTurns([...history, { role: "assistant", content: said }]);
-          clips.push(e.audio);
+          clips.push(e);
           playing ??= player();
           wake?.();
-        } else {
-          setTurns([...history, { role: "assistant", content: e.reply }]);
         }
       }
     } finally {
@@ -258,21 +288,27 @@ export function VoiceChat() {
 
   function play(blob: Blob, signal: AbortSignal): Promise<void> {
     return new Promise((resolve) => {
+      if (signal.aborted) return resolve();
+      const finish = () => {
+        signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      signal.addEventListener("abort", finish, { once: true });
       stopPlayback();
       const url = URL.createObjectURL(blob);
       const el = new Audio(url);
       audioUrl.current = url;
       audioEl.current = el;
       meter.current = meterFor(el);
-      el.onended = () => resolve();
+      el.onended = finish;
       el.onerror = () => {
         if (!signal.aborted) setError("Could not play the audio.");
-        resolve();
+        finish();
       };
       setPhase("speaking");
       el.play().catch(() => {
         if (!signal.aborted) setError("Audio playback was blocked by the browser.");
-        resolve();
+        finish();
       });
     });
   }
@@ -290,14 +326,19 @@ export function VoiceChat() {
 
   const pressedBySpace = useRef(false);
   function onMic() {
-    if (phase === "idle") {
-      pressedBySpace.current = spaceHeld.current;
-      void startRecording();
-    } else if (phase === "recording") recorder.current?.stop();
-    else if (phase === "speaking") {
+    if (phase === "recording") {
+      if (recorder.current?.state === "recording") recorder.current.stop();
+      return;
+    }
+    if (phase === "speaking") {
       abort.current?.abort();
+      abort.current = undefined;
       stopPlayback();
       setPhase("idle");
+    }
+    if (phase === "idle" || phase === "speaking") {
+      pressedBySpace.current = spaceHeld.current;
+      void startRecording();
     }
   }
 
@@ -308,6 +349,7 @@ export function VoiceChat() {
   const last = turns[turns.length - 1];
   const lastReply = last?.role === "assistant" ? last.content : undefined;
   const heard = turns.findLast((t) => t.role === "user")?.content;
+  const starters = conversationStarters(language, heard, me?.habit?.todayPlan);
   // A check-in line replaces the last reply until the next turn.
   const bubble =
     phase === "thinking" ? undefined : celebrating ? greeting : (lastReply ?? greeting);
@@ -320,31 +362,29 @@ export function VoiceChat() {
           ? "greeting"
           : phase;
   return (
-    <div className="relative flex min-h-dvh w-full flex-col overflow-hidden text-white">
+    <div className="gym-app relative flex min-h-dvh w-full flex-col overflow-hidden">
       <GymStage state={{ mood, gesture, readLevel }} />
 
       <header
         id={STAGE_HEADER_ID}
-        className="relative z-10 flex items-center justify-between gap-3 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 sm:p-4"
+        className="gym-header relative z-10 flex items-center justify-between gap-3"
       >
         <div>
-          <h1 className="text-xl font-black tracking-tight drop-shadow sm:text-3xl">Tagde Bano</h1>
-          <p className="hidden text-sm text-white/80 sm:block">
-            Your gym bro who makes sure you show up.
-          </p>
+          <h1 className="gym-wordmark">Tagde Bano</h1>
+          <p className="gym-subtitle">Your voice-first gym buddy</p>
         </div>
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-2 text-sm">
             <span className="sr-only sm:not-sr-only">Language</span>
             <select
               aria-label="Language"
-              className="rounded-lg border border-white/40 bg-black/50 px-2 py-1.5 backdrop-blur"
+              className="gym-select"
               value={language}
               disabled={phase !== "idle"}
               onChange={(e) => setLanguage(e.target.value as LanguageCode)}
             >
               {Object.entries(LANGUAGES).map(([code, name]) => (
-                <option key={code} value={code} className="text-black">
+                <option key={code} value={code}>
                   {name}
                 </option>
               ))}
@@ -353,35 +393,29 @@ export function VoiceChat() {
         </div>
       </header>
 
-      <div className="flex-1" />
+      <div className="gym-stage-space flex-1" />
 
-      <section className="relative z-10 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-3 pt-10 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 sm:pt-16 sm:pb-5">
+      <section className="gym-console relative z-10">
         <div
           id={STAGE_OCCLUDER_ID}
-          className="mx-auto flex w-full max-w-xl flex-col items-center gap-2.5 sm:gap-3"
+          className="mx-auto flex w-full max-w-xl flex-col items-center gap-2"
         >
-          <div className="flex w-full flex-col items-center justify-end gap-2">
+          <div className="gym-dialogue flex w-full flex-col items-center justify-end">
             {heard && (
-              <p className="max-w-md rounded-2xl rounded-br-sm bg-orange-500/90 px-3 py-1.5 text-sm text-white shadow self-end">
-                <span className="sr-only">You said: </span>
-                {heard}
+              <p className="gym-transcript">
+                <span>You</span> {heard}
               </p>
             )}
             {phase === "thinking" ? (
-              <p
-                className="flex items-center gap-1.5 rounded-2xl rounded-bl-sm bg-white/95 px-5 py-4 shadow-lg"
-                aria-label="Tagde Bano is thinking"
-              >
-                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700 [animation-delay:-0.3s]" />
-                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700 [animation-delay:-0.15s]" />
-                <span className="h-2 w-2 animate-bounce rounded-full bg-neutral-700" />
+              <p className="gym-caption gym-thinking" aria-label="Tagde Bano is thinking">
+                Thinking…
               </p>
             ) : (
               bubble && (
                 <p
                   key={bubble}
                   data-testid="speech-bubble"
-                  className="max-w-md animate-[pop_180ms_ease-out] rounded-2xl rounded-bl-sm bg-white px-3.5 py-2 text-center text-base leading-snug font-medium text-neutral-900 shadow-lg sm:px-4 sm:py-3 sm:text-lg"
+                  className="gym-caption"
                   aria-live="polite"
                 >
                   {bubble}
@@ -394,33 +428,47 @@ export function VoiceChat() {
               {error}
             </p>
           )}
-          {me?.enabled && me.habit && phase === "idle" && (
-            <CommitmentCard habit={me.habit} onHabit={onHabit} onCheckedIn={onCheckedIn} />
-          )}
           <button
             type="button"
             onClick={onMic}
             disabled={phase === "thinking"}
             aria-pressed={phase === "recording"}
             aria-label={MIC_LABEL[phase]}
-            className={`relative grid h-16 w-16 place-items-center rounded-full border-4 shadow-xl transition-[transform,background-color] duration-150 focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-white active:scale-95 disabled:cursor-wait disabled:opacity-60 sm:h-20 sm:w-20 ${
-              phase === "recording"
-                ? "border-white bg-red-600"
-                : phase === "speaking"
-                  ? "border-white/90 bg-neutral-800 hover:bg-neutral-700"
-                  : "border-white/90 bg-orange-500 hover:scale-105 hover:bg-orange-400"
-            }`}
+            className="gym-mic"
+            data-phase={phase}
           >
-            {phase === "recording" && (
-              <span className="absolute inset-0 animate-ping rounded-full bg-red-500/60 motion-reduce:hidden" />
-            )}
             <MicIcon phase={phase} />
           </button>
-          <p role="status" aria-live="polite" className="text-sm text-white/85">
+          <p role="status" aria-live="polite" className="gym-mic-status">
             {LABEL[phase]}
             {phase === "idle" && <span className="pointer-coarse:hidden"> or hold Space</span>}
           </p>
-          {me && <MemoryPanel me={me} onChange={refreshMe} />}
+          <div className="gym-starters" role="group" aria-label="Conversation starters">
+            {starters.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                lang={language}
+                disabled={phase !== "idle"}
+                onClick={() => {
+                  if (!starting.current && !recorder.current) void respond(prompt);
+                }}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+          {me?.enabled && phase === "idle" && (
+            <div className="gym-extras">
+              {me.habit && (
+                <details>
+                  <summary>Plan &amp; progress</summary>
+                  <CommitmentCard habit={me.habit} onHabit={onHabit} onCheckedIn={onCheckedIn} />
+                </details>
+              )}
+              <MemoryPanel me={me} onChange={refreshMe} />
+            </div>
+          )}
         </div>
       </section>
     </div>
@@ -438,7 +486,6 @@ function MicIcon({ phase }: { phase: Phase }) {
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
     "aria-hidden": true,
-    className: "relative text-white",
   };
   if (phase === "recording")
     return (
