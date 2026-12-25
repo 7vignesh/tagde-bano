@@ -21,11 +21,11 @@ export interface Framing {
 export const FOV_DEG = 38;
 /** Keep at least this much of the screen for the character, even under tall controls. */
 const MIN_VISIBLE = 0.45;
-/** World-space box to keep in view: shins to a raised hand, arms out. */
-const SUBJECT_CENTER_Y = 1.35;
-const SUBJECT_HALF_H = 1.1;
-const SUBJECT_HALF_W = 0.95;
-const MARGIN = 1.1;
+/** Frame from the hips to the top of a raised hand. */
+const SUBJECT_CENTER_Y = 1.72;
+const SUBJECT_HALF_H = 0.82;
+const SUBJECT_HALF_W = 0.91;
+const MARGIN = 1.06;
 
 export function frameCharacter(
   width: number,
@@ -56,8 +56,7 @@ export function frameCharacter(
   );
   return {
     aspect: width / fullH,
-    // Slightly above the target, looking a touch down, like standing in front of him.
-    position: [0, SUBJECT_CENTER_Y + 0.25, distance],
+    position: [0, SUBJECT_CENTER_Y + 0.07, distance],
     target: [0, SUBJECT_CENTER_Y, 0],
     viewOffset: shift !== 0 ? [width, fullH, 0, offsetY, width, height] : null,
     distance,

@@ -5,6 +5,7 @@ test.describe("memory and accountability", () => {
     api.visits = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
     api.me.memories = [{ id: 1, content: "Trains after office", category: "general" }];
     await page.goto("/");
+    await page.getByText("Plan & progress", { exact: true }).click();
     await expect(page.getByTestId("commitment").getByLabel("4 day streak")).toBeVisible();
     await expect(page.getByTestId("speech-bubble")).toContainText("4");
     await page.getByText("Bro's notes on you").click();

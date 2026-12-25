@@ -95,8 +95,15 @@ function moodPose(mood: Mood, t: number): Pose {
         bodyY: p.bodyY + Math.abs(wave(t, 1.6)) * 0.015,
       };
     case "speaking":
-    case "idle":
       return { ...p, headY: wave(t, 0.1) * 0.08 };
+    case "idle":
+      return {
+        ...p,
+        torsoX: wave(t, 0.25) * 0.025,
+        headY: wave(t, 0.11) * 0.1,
+        headZ: 0.035 + wave(t, 0.16) * 0.025,
+        leftElbow: 0.22 + wave(t, 0.25) * 0.03,
+      };
   }
 }
 

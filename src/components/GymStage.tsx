@@ -98,7 +98,7 @@ export function GymStage({ state }: { state: StageState }) {
   }, [hasWebgl]);
 
   return (
-    <div className="absolute inset-0 bg-[#1d2028]" aria-hidden="true">
+    <div className="absolute inset-0 bg-(--gym-ink)" aria-hidden="true">
       {hasWebgl && !failed && <canvas ref={canvasRef} className="block h-full w-full" />}
     </div>
   );

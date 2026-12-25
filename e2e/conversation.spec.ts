@@ -1,6 +1,40 @@
 import { appAlert, expect, ready, talk, test } from "./fixtures";
 
 test.describe("conversation", () => {
+  test("starters send one turn on a double tap and carry context into the fallback", async ({
+    page,
+    api,
+  }) => {
+    await page.goto("/");
+    await ready(page);
+    await page.getByLabel("Language").selectOption("ta-IN");
+    const starters = page.getByRole("group", { name: "Conversation starters" });
+    await expect(starters.getByRole("button")).toHaveCount(3);
+    const chest = starters.getByRole("button", { name: "இன்னைக்கு செஸ்ட் டே" });
+    await chest.evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
+    await expect(page.getByTestId("speech-bubble")).toHaveText(api.reply);
+    const back = starters.getByRole("button", { name: "அதுக்குப் பதிலா பேக் பண்ணலாமா?" });
+    await expect(back).toBeEnabled();
+    expect(api.requests.map((r) => r.path)).toEqual(["reply"]);
+
+    api.stream = "before-speech";
+    await back.click();
+    await expect
+      .poll(() => api.requests.map((r) => r.path))
+      .toEqual(["reply", "reply", "chat", "speak"]);
+    expect(api.requests[2].body).toMatchObject({
+      language: "ta-IN",
+      messages: [
+        { role: "user", content: "இன்னைக்கு செஸ்ட் டே" },
+        { role: "assistant", content: api.reply },
+        { role: "user", content: "அதுக்குப் பதிலா பேக் பண்ணலாமா?" },
+      ],
+    });
+  });
+
   test("greets on load, then runs a full voice turn", async ({ page, api }) => {
     api.transcribeDelay = 800;
     await page.goto("/");
