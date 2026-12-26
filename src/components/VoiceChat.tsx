@@ -191,6 +191,16 @@ export function VoiceChat() {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
+    // Space was released while the permission prompt or device start was
+    // pending. Nothing was said into an open mic, so close it without creating
+    // a recorder: an instant stop would only send an empty clip, and the
+    // half-started recorder made the mic ignore the next tap.
+    if (pressedBySpace.current && !spaceHeld.current) {
+      pressedBySpace.current = false;
+      stream.getTracks().forEach((track) => track.stop());
+      setError("Hold Space until the mic opens, then speak.");
+      return;
+    }
     const chunks: Blob[] = [];
     let rec: MediaRecorder;
     try {
@@ -226,8 +236,6 @@ export function VoiceChat() {
     }, MAX_RECORDING_MS);
     setPhase("recording");
     setGreeting(undefined);
-    // Space released before the mic opened: send straight away.
-    if (spaceHeld.current === false && pressedBySpace.current) rec.stop();
     pressedBySpace.current = false;
   }
 

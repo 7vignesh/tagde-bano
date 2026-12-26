@@ -9,6 +9,9 @@ import type { Page } from "@playwright/test";
 
 type W = {
   __streams: MediaStream[];
+  __requests: number;
+  __recorders: number;
+  __grant: () => void;
   __plays: number;
   __playLog: string[];
 };
@@ -28,6 +31,48 @@ async function trackMic(page: Page, delayMs = 0) {
   }, delayMs);
 }
 
+/**
+ * Microphone whose permission resolves only when the test calls __grant(),
+ * so the order of key presses, taps and permission is explicit. Also counts
+ * permission requests, streams and recorders.
+ */
+async function controlledMic(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as W;
+    w.__streams = [];
+    w.__requests = 0;
+    w.__recorders = 0;
+    const pending: (() => void)[] = [];
+    w.__grant = () => pending.shift()?.();
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      w.__requests++;
+      await new Promise<void>((resolve) => pending.push(resolve));
+      const stream = await real(c);
+      w.__streams.push(stream);
+      return stream;
+    };
+    const Base = window.MediaRecorder;
+    window.MediaRecorder = class extends Base {
+      constructor(...args: ConstructorParameters<typeof MediaRecorder>) {
+        super(...args);
+        w.__recorders++;
+      }
+    };
+  });
+}
+
+const micState = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as W;
+    return {
+      requests: w.__requests,
+      streams: w.__streams.length,
+      live: w.__streams.flatMap((s) => s.getTracks()).filter((t) => t.readyState === "live").length,
+      recorders: w.__recorders,
+    };
+  });
+
 const liveTracks = (page: Page) =>
   page.evaluate(
     () =>
@@ -41,24 +86,49 @@ test.describe("edge cases", () => {
     page,
     api,
   }) => {
-    await trackMic(page, 500);
+    await controlledMic(page);
     await page.goto("/");
     await ready(page);
     await page.keyboard.down("Space");
-    await page.waitForTimeout(100);
+    await expect.poll(() => micState(page)).toMatchObject({ requests: 1, streams: 0 });
     await page.keyboard.up("Space");
-    // Permission resolves after the key is already up: it must stop on its own.
-    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible({
-      timeout: 5000,
-    });
-    expect(await liveTracks(page)).toBe(0);
-    // A near-empty clip is rejected locally, or goes through once. Never twice.
-    expect(api.requests.filter((r) => r.path === "reply").length).toBeLessThanOrEqual(1);
-    // And the mic still works afterwards.
-    await talk(page);
+    // Permission resolves only after the key is already up.
+    await page.evaluate(() => (window as unknown as W).__grant());
+    await expect(appAlert(page)).toContainText("Hold Space until the mic opens");
+    expect(await micState(page)).toEqual({ requests: 1, streams: 1, live: 0, recorders: 0 });
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    expect(api.requests.filter((r) => r.path === "transcribe")).toEqual([]);
+
+    // The next recording works and closes its microphone too.
+    await page.getByRole("button", { name: "Start talking" }).click();
+    await expect.poll(() => micState(page)).toMatchObject({ requests: 2 });
+    await page.evaluate(() => (window as unknown as W).__grant());
+    await expect(page.getByRole("button", { name: "Stop and send" })).toBeVisible();
+    await page.getByRole("button", { name: "Stop and send" }).click();
     await expect(page.getByTestId("speech-bubble")).toHaveText(api.reply);
+    expect(await micState(page)).toEqual({ requests: 2, streams: 2, live: 0, recorders: 1 });
+    expect(api.requests.filter((r) => r.path === "transcribe")).toHaveLength(1);
   });
 
+  test("a tap while a Space-started mic is still opening keeps that recording", async ({
+    page,
+    api,
+  }) => {
+    await controlledMic(page);
+    await page.goto("/");
+    await ready(page);
+    await page.keyboard.down("Space");
+    await page.keyboard.up("Space");
+    await expect.poll(() => micState(page)).toMatchObject({ requests: 1, streams: 0 });
+    // The tap arrives during the pending permission and must not be lost.
+    await page.getByRole("button", { name: "Start talking" }).click();
+    await page.evaluate(() => (window as unknown as W).__grant());
+    await expect(page.getByRole("button", { name: "Stop and send" })).toBeVisible();
+    expect(await micState(page)).toMatchObject({ requests: 1, streams: 1, recorders: 1 });
+    await page.getByRole("button", { name: "Stop and send" }).click();
+    await expect(page.getByTestId("speech-bubble")).toHaveText(api.reply);
+    expect(await micState(page)).toEqual({ requests: 1, streams: 1, live: 0, recorders: 1 });
+  });
   test("a recorder that fails to start reports it and releases the microphone", async ({
     page,
   }) => {
