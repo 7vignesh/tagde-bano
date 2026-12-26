@@ -50,6 +50,8 @@ The latest approved live chest-to-back run made two chat calls and four speech c
 
 ## Next session
 
+0. Live evaluation of 2026-12-26 (synthetic SAPI voice, 20 turns, about 7 estimated credits): report at `.smoke/eval/REPORT.md` (local, git-ignored). Prompt and memory fixes for English replies, off-topic tasks, misheard input and corrected notes are committed but need a small approved paid retest. Run `bun run smoke:eval` only with approval.
+
 1. Finish the bounded live conversational and voice evaluation after explicit approval.
 2. Have the user assess pronunciation, delivery, and the current character, and verify recording on an actual phone.
 3. Keep deployment on hold. The user's intended hosting provider is Vercel.

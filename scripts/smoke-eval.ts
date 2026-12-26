@@ -24,6 +24,7 @@
  */
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chromium, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
@@ -248,7 +249,7 @@ export async function runEval() {
     [
       "--headless=new",
       "--remote-debugging-port=9333",
-      `--user-data-dir=${process.cwd()}/${DIR}/chrome-profile`,
+      `--user-data-dir=${tmpdir()}/tagde-eval-chrome`,
       "--use-fake-device-for-media-stream",
       "--use-fake-ui-for-media-stream",
       `--use-file-for-fake-audio-capture=${MIC}%noloop`,
