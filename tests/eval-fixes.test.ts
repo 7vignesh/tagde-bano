@@ -4,7 +4,6 @@ import { POST as replyRoute } from "@/app/api/reply/route";
 import { fitGesture } from "@/lib/character/gestures";
 import { buildSystemPrompt } from "@/lib/character/system-prompt";
 import { rememberTurn } from "@/lib/memory/turn";
-import { createStore } from "@/lib/store/supabase";
 import { FAKE_KEY, config, jsonResponse } from "./helpers";
 
 /** Regression tests for defects found in the live evaluation (see .smoke/eval/REPORT.md). */
@@ -122,8 +121,7 @@ describe("a corrected preference replaces the stale note", () => {
   async function run(extraction: object) {
     upstream.mockResolvedValue(chatJson(JSON.stringify(extraction)));
     const store = {
-      deleteMemories: vi.fn(async () => {}),
-      addMemories: vi.fn(async () => {}),
+      saveMemories: vi.fn(async () => "ok"),
       recordVisit: vi.fn(async () => {}),
       loadState: vi.fn(),
     };
@@ -146,16 +144,16 @@ describe("a corrected preference replaces the stale note", () => {
     return store;
   }
 
-  it("deletes the contradicted note and stores the correction", async () => {
+  it("replaces the contradicted note with the correction in one save", async () => {
     const store = await run({
       facts: [{ text: "Trains in the evening after 7 PM" }],
       replaces: ["prefers to train early in the morning around 6 AM "],
       went_to_gym: "none",
     });
-    expect(store.deleteMemories).toHaveBeenCalledWith(id, [7]);
-    expect(store.addMemories).toHaveBeenCalledWith(id, [
-      { content: "Trains in the evening after 7 PM", category: "general" },
-    ]);
+    expect(store.saveMemories).toHaveBeenCalledWith(id, {
+      replaceIds: [7],
+      facts: [{ content: "Trains in the evening after 7 PM", category: "general" }],
+    });
   });
 
   it("never deletes anything the model names that is not a known note", async () => {
@@ -164,7 +162,7 @@ describe("a corrected preference replaces the stale note", () => {
       replaces: ["Some note from another profile", "Works night"],
       went_to_gym: "none",
     });
-    expect(store.deleteMemories).not.toHaveBeenCalled();
+    expect(store.saveMemories).toHaveBeenCalledWith(id, { replaceIds: [], facts: [] });
   });
 
   it("asks the model for corrections and to skip suggestions, one-off events and off-topic requests", async () => {
@@ -172,25 +170,5 @@ describe("a corrected preference replaces the stale note", () => {
     const system = JSON.parse(upstream.mock.calls[0][1].body).messages[0].content;
     expect(system).toContain('"replaces":[]');
     expect(system).toContain("never the character's suggestions, a one-off event of the day");
-  });
-
-  it("the store deletes by id, filtered to the caller's profile", async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
-    const store = createStore(
-      {
-        supabaseUrl: "https://store.example",
-        supabaseSecretKey: "fake-db-key-for-tests-only",
-        sessionSecret: "x".repeat(32),
-      },
-      fetch,
-    );
-    await store.deleteMemories(id, [7, -1, 1.5, 9]);
-    await store.deleteMemories(id, []);
-    expect(fetch).toHaveBeenCalledTimes(1);
-    const url = new URL(String((fetch.mock.calls[0] as unknown[])[0]));
-    expect(url.pathname).toBe("/rest/v1/memories");
-    expect(url.searchParams.get("profile_id")).toBe(`eq.${id}`);
-    expect(url.searchParams.get("id")).toBe("in.(7,9)");
-    await expect(store.deleteMemories("not-a-uuid", [1])).rejects.toThrow();
   });
 });

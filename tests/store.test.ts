@@ -29,6 +29,10 @@ describe("store isolation", () => {
 
     for (const c of calls) {
       const u = urlOf(c);
+      if (u.pathname.startsWith("/rest/v1/rpc/")) {
+        expect(JSON.parse(c.init.body as string).p_profile_id).toBe(ME);
+        continue;
+      }
       const filter = u.pathname.endsWith("/profiles")
         ? u.searchParams.get("id")
         : u.searchParams.get("profile_id");
@@ -36,8 +40,7 @@ describe("store isolation", () => {
     }
     expect(calls.map((c) => `${c.init.method} ${urlOf(c).pathname}`)).toEqual([
       "GET /rest/v1/profiles",
-      "PATCH /rest/v1/profiles",
-      "DELETE /rest/v1/memories",
+      "POST /rest/v1/rpc/set_health_consent",
       "DELETE /rest/v1/memories",
       "DELETE /rest/v1/profiles",
     ]);
@@ -46,13 +49,15 @@ describe("store isolation", () => {
   it("stamps the caller's id on every inserted row", async () => {
     const { fetch, calls } = mockFetch(empty);
     const store = createStore(config, fetch);
-    await store.addMemories(ME, [
-      { content: "Trains after work", category: "general" },
-      { content: "Likes deadlifts", category: "general" },
-    ]);
     await store.recordVisit(ME, "2026-12-25");
     const rows = calls.flatMap((c) => JSON.parse(c.init.body as string));
     expect(rows.every((r: { profile_id: string }) => r.profile_id === ME)).toBe(true);
+    const save = mockFetch(() => jsonResponse("ok"));
+    await createStore(config, save.fetch).saveMemories(ME, {
+      replaceIds: [],
+      facts: [{ content: "Likes deadlifts", category: "general" }],
+    });
+    expect(JSON.parse(save.calls[0].init.body as string).p_profile_id).toBe(ME);
   });
 
   it("refuses ids that are not UUIDs, so filters cannot be injected", async () => {
@@ -60,6 +65,10 @@ describe("store isolation", () => {
     const store = createStore(config, fetch);
     await expect(store.deleteProfile("x,id.neq.0")).rejects.toBeInstanceOf(StoreError);
     await expect(store.loadState("")).rejects.toBeInstanceOf(StoreError);
+    await expect(
+      store.saveMemories("x,id.neq.0", { replaceIds: [1], facts: [] }),
+    ).rejects.toBeInstanceOf(StoreError);
+    await expect(store.setHealthConsent("", false)).rejects.toBeInstanceOf(StoreError);
     expect(calls).toHaveLength(0);
   });
 });
@@ -80,28 +89,61 @@ describe("store requests", () => {
     expect((calls[0].init.headers as Record<string, string>).prefer).toContain("ignore-duplicates");
   });
 
-  it("ignores duplicate memories", async () => {
-    const { fetch, calls } = mockFetch(empty);
-    await createStore(config, fetch).addMemories(ME, [{ content: "a", category: "general" }]);
-    expect(urlOf(calls[0]).searchParams.get("on_conflict")).toBe("profile_id,content");
+  it("saves replacements and new notes in one database call", async () => {
+    const { fetch, calls } = mockFetch(() => jsonResponse("ok"));
+    const result = await createStore(config, fetch).saveMemories(ME, {
+      replaceIds: [7, 7, -1, 1.5, 9],
+      facts: [{ content: "a", category: "general" }],
+    });
+    expect(result).toBe("ok");
+    expect(calls).toHaveLength(1);
+    expect(urlOf(calls[0]).pathname).toBe("/rest/v1/rpc/save_memories");
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({
+      p_profile_id: ME,
+      p_replace_ids: [7, 9],
+      p_facts: [{ content: "a", category: "general" }],
+    });
   });
 
   it("makes no request when there is nothing to remember", async () => {
     const { fetch, calls } = mockFetch(empty);
-    await createStore(config, fetch).addMemories(ME, []);
+    await createStore(config, fetch).saveMemories(ME, { replaceIds: [], facts: [] });
     expect(calls).toHaveLength(0);
   });
 
-  it("deletes health memories when consent is withdrawn, but not when granted", async () => {
-    const off = mockFetch(empty);
-    await createStore(config, off.fetch).setHealthConsent(ME, false);
-    expect(off.calls).toHaveLength(2);
-    expect(off.calls[1].init.method).toBe("DELETE");
-    expect(urlOf(off.calls[1]).searchParams.get("category")).toBe("eq.health");
+  it("reports a deleted profile and rejects unexpected results", async () => {
+    const missing = mockFetch(() => jsonResponse("missing"));
+    const facts = [{ content: "a", category: "general" as const }];
+    expect(
+      await createStore(config, missing.fetch).saveMemories(ME, { replaceIds: [], facts }),
+    ).toBe("missing");
+    const odd = mockFetch(() => jsonResponse("deleted everything"));
+    await expect(
+      createStore(config, odd.fetch).saveMemories(ME, { replaceIds: [], facts }),
+    ).rejects.toThrow();
+  });
 
-    const on = mockFetch(empty);
-    await createStore(config, on.fetch).setHealthConsent(ME, true);
-    expect(on.calls).toHaveLength(1);
+  it("a database error during a save surfaces as a StoreError without the key", async () => {
+    const { fetch } = mockFetch(() => jsonResponse({ message: `denied ${SECRET_KEY}` }, 403));
+    const err = await createStore(config, fetch)
+      .saveMemories(ME, { replaceIds: [1], facts: [] })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(StoreError);
+    expect(err.status).toBe(403);
+    expect(err.message).not.toContain(SECRET_KEY);
+  });
+
+  it("changes consent and removes health notes in one database call", async () => {
+    for (const consent of [false, true]) {
+      const { fetch, calls } = mockFetch(() => jsonResponse(true));
+      await createStore(config, fetch).setHealthConsent(ME, consent);
+      expect(calls).toHaveLength(1);
+      expect(urlOf(calls[0]).pathname).toBe("/rest/v1/rpc/set_health_consent");
+      expect(JSON.parse(calls[0].init.body as string)).toEqual({
+        p_profile_id: ME,
+        p_consent: consent,
+      });
+    }
   });
 
   it("returns undefined for a profile that does not exist", async () => {

@@ -6,8 +6,9 @@ import type { FetchLike } from "@/lib/sarvam/http";
 /**
  * Minimal Supabase Data API (PostgREST) client for the server.
  *
- * The secret key bypasses RLS, so isolation is enforced here: every request
- * goes through `scoped()`, which always filters by the caller's profile id.
+ * The secret key bypasses RLS, so isolation is enforced here: every table
+ * request goes through `scoped()`, which always filters by the caller's profile
+ * id, and every database function receives that id and checks ownership itself.
  * There is no way to issue an unfiltered query from this module.
  */
 
@@ -108,6 +109,26 @@ export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
   const forProfile = <T extends Record<string, unknown>>(profileId: string, rows: T[]) =>
     rows.map((r) => ({ ...r, profile_id: profileId }));
 
+  /** Calls a database function for one profile. The function itself checks ownership. */
+  async function rpc(name: string, profileId: string, args: Record<string, unknown>) {
+    if (!UUID.test(profileId)) throw new StoreError("Invalid profile id.");
+    let res: Response;
+    try {
+      res = await doFetch(`${config.supabaseUrl}/rest/v1/rpc/${name}`, {
+        method: "POST",
+        headers: { apikey: config.supabaseSecretKey, "content-type": "application/json" },
+        body: JSON.stringify({ p_profile_id: profileId, ...args }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        cache: "no-store",
+      });
+    } catch {
+      throw new StoreError("Could not reach the database.");
+    }
+    if (!res.ok) throw new StoreError(`Database request failed (HTTP ${res.status}).`, res.status);
+    const text = await res.text();
+    return text ? JSON.parse(text) : undefined;
+  }
+
   return {
     async reserveVoiceBudget(
       profileId: string,
@@ -175,39 +196,35 @@ export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
       };
     },
 
+    /** Turning consent off deletes health notes in the same database transaction. */
     async setHealthConsent(profileId: string, consent: boolean): Promise<void> {
-      await scoped("PATCH", "profiles", profileId, {
-        body: { health_consent: consent, updated_at: new Date().toISOString() },
-        prefer: "return=minimal",
-      });
-      // Withdrawing consent removes anything stored under it.
-      if (!consent) {
-        await scoped("DELETE", "memories", profileId, { query: { category: "eq.health" } });
-      }
+      await rpc("set_health_consent", profileId, { p_consent: consent });
     },
 
-    /** Duplicate facts are ignored by the (profile_id, content) unique key. */
-    async addMemories(
+    /**
+     * Replaces the given notes and adds new ones in one transaction: a failure
+     * keeps the original notes. The database rejects notes owned by another
+     * profile, skips duplicates (ignoring case and spacing) and drops health
+     * notes unless the profile has consent at that moment.
+     * Returns "missing" when the profile was deleted, in which case nothing is written.
+     */
+    async saveMemories(
       profileId: string,
-      items: { content: string; category: MemoryCategory }[],
-    ): Promise<void> {
-      if (items.length === 0) return;
-      await scoped("POST", "memories", profileId, {
-        query: { on_conflict: "profile_id,content" },
-        body: forProfile(profileId, items),
-        prefer: "resolution=ignore-duplicates,return=minimal",
+      update: { replaceIds: number[]; facts: { content: string; category: MemoryCategory }[] },
+    ): Promise<"ok" | "missing"> {
+      const replaceIds = [...new Set(update.replaceIds)].filter(
+        (id) => Number.isSafeInteger(id) && id > 0,
+      );
+      if (replaceIds.length === 0 && update.facts.length === 0) return "ok";
+      const result = await rpc("save_memories", profileId, {
+        p_replace_ids: replaceIds,
+        p_facts: update.facts,
       });
+      return z.enum(["ok", "missing"]).parse(result);
     },
 
     async clearMemories(profileId: string): Promise<void> {
       await scoped("DELETE", "memories", profileId);
-    },
-
-    /** Removes specific notes the user corrected. Still filtered to the caller's profile. */
-    async deleteMemories(profileId: string, ids: number[]): Promise<void> {
-      const safe = ids.filter((id) => Number.isSafeInteger(id) && id > 0);
-      if (safe.length === 0) return;
-      await scoped("DELETE", "memories", profileId, { query: { id: `in.(${safe.join(",")})` } });
     },
 
     async updateMemory(

@@ -6,7 +6,7 @@ import { extractFromTurn } from "./extract";
 
 /**
  * Post-reply bookkeeping: extract facts and gym check-ins from the turn and
- * store them. Health facts are dropped unless the user opted in.
+ * store them. Health facts are stored only while the user has opted in.
  */
 export async function rememberTurn(
   deps: { sarvam: SarvamConfig; store: Store; now?: Date },
@@ -27,32 +27,25 @@ export async function rememberTurn(
     language: turn.language,
   });
 
-  // Consent was read before the reply began. Withdrawing it while the reply was
-  // in flight must still win, so re-check it before storing anything health related.
-  // An unreadable or deleted profile counts as no consent.
-  let healthConsent = turn.state.healthConsent;
-  if (healthConsent && extraction.facts.some((f) => f.health)) {
-    try {
-      healthConsent = (await deps.store.loadState(turn.profileId))?.healthConsent === true;
-    } catch {
-      healthConsent = false;
-    }
-  }
-
-  // A correction removes the note it replaces, so stale and corrected facts never coexist.
+  // A correction replaces the note it contradicts. Ids come only from this
+  // profile's loaded notes; the database checks ownership again.
   const corrected = new Set(extraction.replaces.map((text) => text.trim().toLowerCase()));
-  const stale = turn.state.memories
+  const replaceIds = turn.state.memories
     .filter((m) => corrected.has(m.content.trim().toLowerCase()))
     .map((m) => m.id);
-  if (stale.length) await deps.store.deleteMemories(turn.profileId, stale);
 
+  // Health facts are skipped early when consent was off at the start of the
+  // turn. Consent can change while the reply runs, so the database makes the
+  // final decision in the same transaction as the write.
   const facts = extraction.facts
-    .filter((f) => !f.health || healthConsent)
+    .filter((f) => !f.health || turn.state.healthConsent)
     .map((f) => ({
       content: f.content,
       category: f.health ? ("health" as const) : ("general" as const),
     }));
-  await deps.store.addMemories(turn.profileId, facts);
+  // Replacement and insertion are one transaction: a failure keeps the old notes.
+  const saved = await deps.store.saveMemories(turn.profileId, { replaceIds, facts });
+  if (saved === "missing") return; // Forgotten mid-turn: record nothing else either.
 
   if (extraction.wentToGym !== "none") {
     const today = localDate(deps.now ?? new Date(), turn.state.timezone);

@@ -19,7 +19,8 @@
     "smoke:stt": "bun run scripts/smoke.ts stt",
     "smoke:sarvam": "bun run scripts/smoke.ts all",
     "smoke:eval": "bun run scripts/smoke.ts eval",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:db": "bun run scripts/db-test.ts"
   },
   "dependencies": {
     "next": "16.5.3",

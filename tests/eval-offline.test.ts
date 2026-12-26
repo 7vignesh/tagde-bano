@@ -291,76 +291,84 @@ describe("judge access tampering", () => {
   });
 });
 
-describe("health consent revoked while a reply is in flight", () => {
+describe("memory writes after a reply (database decides consent)", () => {
   const id = "123e4567-e89b-42d3-a456-426614174000";
   const state = (healthConsent: boolean) => ({
     timezone: "Asia/Kolkata",
     healthConsent,
-    memories: [],
+    memories: [{ id: 3, content: "Trains in the morning", category: "general" as const }],
     visitDates: [],
     plans: [],
   });
-  const chatReply = (content: string) =>
-    new Response(
-      JSON.stringify({ model: "m", choices: [{ message: { content }, finish_reason: "stop" }] }),
-      {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      },
-    );
   const extraction = JSON.stringify({
     facts: [
       { text: "Has a sore left knee", health: true },
-      { text: "Prefers evening workouts", health: false },
+      { text: "Trains in the evening", health: false },
     ],
-    went_to_gym: "none",
+    replaces: ["Trains in the morning"],
+    went_to_gym: "today",
   });
 
-  const run = async (loadedConsent: boolean, freshConsent: boolean | undefined) => {
-    upstream.mockResolvedValue(chatReply(extraction));
-    const added: { content: string; category: string }[][] = [];
+  const run = async (consent: boolean, save: () => Promise<"ok" | "missing">) => {
+    upstream.mockResolvedValue(
+      jsonResponse({ choices: [{ message: { content: extraction }, finish_reason: "stop" }] }),
+    );
     const store = {
-      addMemories: vi.fn(async (_id: string, items: { content: string; category: string }[]) => {
-        added.push(items);
-      }),
-      recordVisit: vi.fn(),
-      loadState: vi.fn(async () => (freshConsent === undefined ? undefined : state(freshConsent))),
+      saveMemories: vi.fn(save),
+      recordVisit: vi.fn(async () => {}),
+      loadState: vi.fn(),
     };
-    await rememberTurn(
+    const done = rememberTurn(
       {
-        sarvam: {
-          apiKey: FAKE_KEY,
-          sttModel: "saaras:v4",
-          chatModel: "sarvam-105b-conversations",
-          ttsModel: "bulbul:v4-flash",
-        },
+        sarvam: { apiKey: FAKE_KEY, sttModel: "s", chatModel: "c", ttsModel: "t" },
         store: store as never,
       },
       {
         profileId: id,
-        state: state(loadedConsent),
-        userText: "meri left knee mein dard hai, aur main shaam ko jaata hoon",
+        state: state(consent),
+        userText: "knee hurts, and mornings never work, evenings now",
         reply: "Rest kar bhai.",
         language: "hi-IN",
       },
     );
-    return added.flat();
+    return { store, done };
   };
 
-  it("drops the health note when consent was withdrawn after the turn began", async () => {
-    const items = await run(true, false);
-    expect(items.map((i) => i.category)).toEqual(["general"]);
+  it("sends replacement and facts in one call and leaves consent to the database", async () => {
+    const { store, done } = await run(true, async () => "ok");
+    await done;
+    expect(store.saveMemories).toHaveBeenCalledTimes(1);
+    expect(store.saveMemories).toHaveBeenCalledWith(id, {
+      replaceIds: [3],
+      facts: [
+        { content: "Has a sore left knee", category: "health" },
+        { content: "Trains in the evening", category: "general" },
+      ],
+    });
+    expect(store.loadState).not.toHaveBeenCalled();
+    expect(store.recordVisit).toHaveBeenCalledTimes(1);
   });
 
-  it("drops the health note when the profile can no longer be read", async () => {
-    expect((await run(true, undefined)).map((i) => i.category)).toEqual(["general"]);
+  it("does not even send health notes when consent was already off", async () => {
+    const { store, done } = await run(false, async () => "ok");
+    await done;
+    expect((store.saveMemories.mock.calls[0] as unknown[])[1]).toMatchObject({
+      facts: [{ content: "Trains in the evening", category: "general" }],
+    });
   });
 
-  it("keeps the health note while consent still stands", async () => {
-    expect((await run(true, true)).map((i) => i.category)).toEqual(["health", "general"]);
+  it("records nothing else when the profile was forgotten mid-turn", async () => {
+    const { store, done } = await run(true, async () => "missing");
+    await done;
+    expect(store.recordVisit).not.toHaveBeenCalled();
   });
 
-  it("never stores health notes without consent", async () => {
-    expect((await run(false, false)).map((i) => i.category)).toEqual(["general"]);
+  it("a failed save is not retried and records nothing else", async () => {
+    const { store, done } = await run(true, async () => {
+      throw new Error("database down");
+    });
+    await expect(done).rejects.toThrow("database down");
+    expect(store.saveMemories).toHaveBeenCalledTimes(1);
+    expect(store.recordVisit).not.toHaveBeenCalled();
   });
 });

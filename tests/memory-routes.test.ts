@@ -73,9 +73,17 @@ afterEach(() => {
 });
 
 const dbCalls = () => calls.filter((c) => c.url.startsWith(SUPABASE)).map((c) => new URL(c.url));
+// Table requests filter in the URL; database functions take the profile id in the body.
 const profileFilters = () =>
-  dbCalls()
-    .map((u) => u.searchParams.get("id") ?? u.searchParams.get("profile_id"))
+  calls
+    .filter((c) => c.url.startsWith(SUPABASE))
+    .map((c) => {
+      const u = new URL(c.url);
+      if (!u.pathname.startsWith("/rest/v1/rpc/"))
+        return u.searchParams.get("id") ?? u.searchParams.get("profile_id");
+      const id = JSON.parse(c.init.body as string).p_profile_id;
+      return id ? `eq.${id}` : null;
+    })
     .filter(Boolean);
 
 describe("correcting remembered preferences", () => {
@@ -239,13 +247,14 @@ describe("POST /api/chat with memory", () => {
         });
       if (url.pathname === "/rest/v1/profiles" && url.search.includes("select="))
         return jsonResponse([]);
+      if (url.pathname === "/rest/v1/rpc/save_memories") return jsonResponse("ok");
       return new Response(null, { status: 204 });
     };
     const res = await chatRoute(req("POST", chatBody));
     await Promise.all(pending);
     expect(res.status).toBe(200);
-    const insert = calls.find((c) => c.url.includes("/memories") && c.init.method === "POST");
-    expect(JSON.parse(insert!.init.body as string)[0].content).toBe("Trains at 6am");
+    const save = calls.find((c) => c.url.endsWith("/rpc/save_memories"));
+    expect(JSON.parse(save!.init.body as string).p_facts[0].content).toBe("Trains at 6am");
   });
 
   it("falls back to the default timezone for an invalid one", async () => {
