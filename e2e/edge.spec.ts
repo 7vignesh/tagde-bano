@@ -164,6 +164,22 @@ test.describe("edge cases", () => {
     expect(users).toHaveLength(2);
   });
 
+  test("hold Space still works after the mic button was clicked", async ({ page, api }) => {
+    await page.goto("/");
+    await talk(page);
+    await expect(page.getByTestId("speech-bubble")).toHaveText(api.reply);
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeFocused();
+    await page.keyboard.down("Space");
+    await expect(page.getByRole("button", { name: "Stop and send" })).toBeVisible();
+    await page.waitForTimeout(600);
+    await page.keyboard.up("Space");
+    // Release sends once; the focused button must not also fire a click and reopen the mic.
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    await page.waitForTimeout(800);
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    expect(api.requests.filter((r) => r.path === "transcribe")).toHaveLength(2);
+  });
+
   test("cancelling while thinking never starts a reply", async ({ page, api }) => {
     api.transcribeDelay = 1200;
     await page.goto("/");

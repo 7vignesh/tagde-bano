@@ -131,9 +131,15 @@ export function VoiceChat() {
 
   const onMicRef = useRef<() => void>(() => {});
   useEffect(() => {
-    const isTyping = (e: KeyboardEvent) =>
-      e.target instanceof HTMLElement &&
-      e.target.closest("input, select, textarea, button, summary, [contenteditable]") !== null;
+    // The mic button keeps focus after a click; Space on it is still hold-to-talk,
+    // and the keyup preventDefault below stops the browser's own click on release.
+    const isTyping = (e: KeyboardEvent) => {
+      if (!(e.target instanceof HTMLElement)) return false;
+      const control = e.target.closest(
+        "input, select, textarea, button, summary, [contenteditable]",
+      );
+      return control !== null && !control.classList.contains("gym-mic");
+    };
     const down = (e: KeyboardEvent) => {
       if (e.code !== "Space" || e.repeat || isTyping(e)) return;
       e.preventDefault();
