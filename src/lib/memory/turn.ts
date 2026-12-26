@@ -27,8 +27,20 @@ export async function rememberTurn(
     language: turn.language,
   });
 
+  // Consent was read before the reply began. Withdrawing it while the reply was
+  // in flight must still win, so re-check it before storing anything health related.
+  // An unreadable or deleted profile counts as no consent.
+  let healthConsent = turn.state.healthConsent;
+  if (healthConsent && extraction.facts.some((f) => f.health)) {
+    try {
+      healthConsent = (await deps.store.loadState(turn.profileId))?.healthConsent === true;
+    } catch {
+      healthConsent = false;
+    }
+  }
+
   const facts = extraction.facts
-    .filter((f) => !f.health || turn.state.healthConsent)
+    .filter((f) => !f.health || healthConsent)
     .map((f) => ({
       content: f.content,
       category: f.health ? ("health" as const) : ("general" as const),

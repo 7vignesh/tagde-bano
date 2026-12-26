@@ -150,6 +150,8 @@ describe("rememberTurn", () => {
     const store = {
       addMemories: async (_id: string, items: unknown[]) => void calls.addMemories.push(...items),
       recordVisit: async (_id: string, date: string) => void calls.recordVisit.push(date),
+      // Consent is re-read before health notes are stored; these tests keep it granted.
+      loadState: async () => ({ healthConsent: true }),
     } as unknown as Store;
     return { store, calls };
   }
