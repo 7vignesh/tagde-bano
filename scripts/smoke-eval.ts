@@ -201,6 +201,9 @@ export async function runEval() {
     process.exit(2);
   }
   for (const d of [DIR, OUT, AUDIO, SHOTS]) mkdirSync(d, { recursive: true });
+  // Spend accumulates across driver restarts within one approved evaluation.
+  if (existsSync(`${DIR}/ledger.json`) && !DRY)
+    Object.assign(ledger, JSON.parse(readFileSync(`${DIR}/ledger.json`, "utf8")));
   writeFileSync(`${DIR}/ledger.json`, JSON.stringify(ledger, null, 2));
   synthesize("", "Microsoft Zira Desktop", 0, true);
 
@@ -457,7 +460,66 @@ export async function runEval() {
           result = { ok: true };
         } else if (cmd.kind === "say" || cmd.kind === "silence") result = await speakTurn(cmd);
         else if (cmd.kind === "interrupt") result = await speakTurn(cmd, true);
-        else if (cmd.kind === "starter") {
+        else if (cmd.kind === "barge") {
+          // Speak A, interrupt during A's first sentence by speaking B straight away.
+          const reason = ledger.turns + 2 > MAX_TURNS ? "turn cap reached" : admit(true);
+          if (reason) result = { refused: reason };
+          else {
+            await reset(page!);
+            const secondsA = synthesize(String(cmd.text), "Microsoft David Desktop", 0);
+            await page!.keyboard.down("Space");
+            await page!.getByRole("button", { name: "Stop and send" }).waitFor({ timeout: 8000 });
+            await sleep(secondsA * 1000 + 150);
+            const t0 = Date.now();
+            await page!.keyboard.up("Space");
+            // The fake mic reads its file when the device opens, so B can be written now.
+            const secondsB = synthesize(String(cmd.next), "Microsoft David Desktop", 0);
+            await page!
+              .waitForFunction(
+                () =>
+                  (window as unknown as { __ev: { e: string }[] }).__ev.some(
+                    (x) => x.e === "audio:playing",
+                  ),
+                undefined,
+                { timeout: 20000 },
+              )
+              .catch(() => {});
+            await sleep(Number(cmd.afterMs ?? 700));
+            const tInterrupt = Date.now();
+            const synthMs = 0;
+            // Space while speaking interrupts and opens the mic in one press.
+            await page!.keyboard.down("Space");
+            await page!.getByRole("button", { name: "Stop and send" }).waitFor({ timeout: 8000 });
+            await sleep(secondsB * 1000 + 150);
+            await page!.keyboard.up("Space");
+            await sleep(1500);
+            await waitIdle(page!);
+            await sleep(3000);
+            const ev = (await events(page!)) as { e: string; t: number; text?: string }[];
+            const interruptAt = tInterrupt + synthMs;
+            const after = ev.filter((x) => x.t > interruptAt);
+            const first = ev.filter((x) => x.t <= interruptAt && x.e === "reply:sentence");
+            const replies = ev.filter((x) => x.e === "reply:start").length;
+            const turn = await finishTurn(page!, t0, `${current!.name}-barge`);
+            ledger.turns++; // Two spoken turns.
+            if (replies > 1) {
+              ledger.calls.stt++;
+              ledger.calls.chatStream++;
+              ledger.calls.extraction++;
+              ledger.estimatedCredits += COST.stt + COST.chat + COST.extraction;
+              ledger.reservationCredits += RESERVE.recording + RESERVE.streamed;
+            }
+            writeFileSync(`${DIR}/ledger.json`, JSON.stringify(ledger, null, 2));
+            result = {
+              firstReplySentencesBeforeInterrupt: first.map((x) => x.text),
+              playCallsAfterInterrupt: after.filter((x) => x.e === "audio:play-called").length,
+              captionsAfterInterrupt: after.filter((x) => x.e === "caption").map((x) => x.text),
+              replyRequests: replies,
+              interruptMsAfterRelease: interruptAt - t0,
+              ...turn,
+            };
+          }
+        } else if (cmd.kind === "starter") {
           const reason = admit(false);
           if (reason) result = { refused: reason };
           else {
