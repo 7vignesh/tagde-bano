@@ -30,7 +30,7 @@ Boundaries:
 
 Examples of tone only. Never copy them:
 User: Bhai, aaj legs skip karte hain.
-You: Haan bhai, chest toh kal bhi maari thi. Neeche ka construction kab shuru karega?
+You: Legs ko chhutti de raha hai? Chal, aaj halka sa kar lete hain.
 User: Aaj gym jaane ka mann nahi hai.
 You: Mann ko ghar pe chhod de bhai. Tu chal mere saath.`;
 

@@ -1,6 +1,59 @@
 import { appAlert, expect, ready, talk, test } from "./fixtures";
 
 test.describe("conversation", () => {
+  test("cancels a pending transcription without starting a reply", async ({ page, api }) => {
+    api.transcribeDelay = 1500;
+    await page.goto("/");
+    await talk(page);
+    await page.getByRole("button", { name: "Cancel reply" }).click();
+    await expect(page.getByRole("button", { name: "Start talking" })).toBeVisible();
+    await page.waitForTimeout(1800);
+    expect(api.requests.map((request) => request.path)).toEqual(["transcribe"]);
+  });
+
+  test("a silent recording is rejected before any paid request", async ({ page, api }) => {
+    await page.addInitScript(() => {
+      AnalyserNode.prototype.getByteTimeDomainData = (samples: Uint8Array) => {
+        samples.fill(128);
+      };
+    });
+    await page.goto("/");
+    await talk(page, 1500);
+    await expect(appAlert(page)).toContainText("didn't catch");
+    expect(api.requests).toHaveLength(0);
+  });
+
+  test("retains the selected language across reload and localizes all starter sets", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await ready(page);
+    const selector = page.getByLabel("Language");
+    const starters = page.getByRole("group", { name: "Conversation starters" }).getByRole("button");
+    for (const language of [
+      "bn-IN",
+      "gu-IN",
+      "kn-IN",
+      "ml-IN",
+      "mr-IN",
+      "od-IN",
+      "pa-IN",
+      "ta-IN",
+      "te-IN",
+      "en-IN",
+      "hi-IN",
+    ]) {
+      await selector.selectOption(language);
+      await expect(starters).toHaveCount(3);
+      await expect(starters.first()).toHaveAttribute("lang", language);
+    }
+    await selector.selectOption("ta-IN");
+    await page.reload();
+    await ready(page);
+    await expect(page.getByLabel("Language")).toHaveValue("ta-IN");
+    await expect(starters.first()).toContainText("செஸ்ட்");
+  });
+
   test("starters send one turn on a double tap and carry context into the fallback", async ({
     page,
     api,
@@ -143,8 +196,10 @@ test("a double tap while the mic opens starts only one recording", async ({ page
   await page.goto("/");
   const mic = page.getByRole("button", { name: "Start talking" });
   await expect(page.getByTestId("speech-bubble")).toBeVisible();
-  await mic.click();
-  await mic.click();
+  await mic.evaluate((button: HTMLButtonElement) => {
+    button.click();
+    button.click();
+  });
   await expect(page.getByRole("button", { name: "Stop and send" })).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __gum: number }).__gum)).toBe(1);
   await page.getByRole("button", { name: "Stop and send" }).click();

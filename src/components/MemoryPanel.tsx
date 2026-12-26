@@ -1,12 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { forgetMe, setHealthConsent, type MeState } from "@/lib/voice/client";
+import { forgetMe, setHealthConsent, updateMemory, type MeState } from "@/lib/voice/client";
 
 /** Streak line plus a small "what I remember" disclosure with consent and forget controls. */
 export function MemoryPanel({ me, onChange }: { me: MeState; onChange: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [editing, setEditing] = useState<number>();
   // Shown immediately on click; cleared once the server state has been refetched.
   const [pendingConsent, setPendingConsent] = useState<boolean>();
   if (!me.enabled) return null;
@@ -26,7 +27,7 @@ export function MemoryPanel({ me, onChange }: { me: MeState; onChange: () => Pro
   }
 
   return (
-    <details className="group w-full max-w-md text-sm">
+    <details name="gym-tools" className="group w-full max-w-md text-sm">
       <summary className="mx-auto w-fit cursor-pointer list-none rounded-full px-3 py-1 text-white/75 hover:text-white focus-visible:outline-2 focus-visible:outline-white [&::-webkit-details-marker]:hidden">
         <span
           aria-hidden="true"
@@ -40,8 +41,54 @@ export function MemoryPanel({ me, onChange }: { me: MeState; onChange: () => Pro
         {me.memories.length ? (
           <ul className="flex flex-wrap gap-1.5" aria-label="Things Tagde Bano remembers">
             {me.memories.map((m) => (
-              <li key={m.id} className="rounded-full bg-white/15 px-2.5 py-1">
-                {m.content}
+              <li key={m.id} className="rounded-lg bg-white/15 px-2.5 py-1">
+                {editing === m.id ? (
+                  <form
+                    aria-label="Correct a remembered note"
+                    className="flex flex-wrap gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const content = String(
+                        new FormData(event.currentTarget).get("content") ?? "",
+                      ).trim();
+                      void run(async () => {
+                        await updateMemory(m.id, content);
+                        setEditing(undefined);
+                      });
+                    }}
+                  >
+                    <label className="sr-only" htmlFor={`note-${m.id}`}>
+                      Remembered note
+                    </label>
+                    <input
+                      id={`note-${m.id}`}
+                      name="content"
+                      defaultValue={m.content}
+                      maxLength={200}
+                      required
+                      className="min-w-0 flex-1 rounded bg-black/60 p-2"
+                    />
+                    <button type="submit" disabled={busy} className="min-h-11 px-2">
+                      Save
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => setEditing(undefined)}>
+                      Cancel
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    {m.content}{" "}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={`Correct note: ${m.content}`}
+                      onClick={() => setEditing(m.id)}
+                      className="min-h-11 px-2 underline"
+                    >
+                      Correct
+                    </button>
+                  </>
+                )}
               </li>
             ))}
           </ul>

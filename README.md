@@ -1,16 +1,16 @@
 # Tagde Bano
 
-An animated, multilingual Indian gym companion that talks to you in your language and gets you to show up. Built for the Sarvam AI Year-End Hackathon 2026, Hit the Gym track.
+An animated, multilingual Indian gym companion for conversation, training advice and gym banter. Built for the Sarvam AI Year-End Hackathon 2026, Hit the Gym track.
 
-Status: **Phase 4**. An animated gym bro in a 3D gym. You talk to him by voice, and he gestures and lip-syncs as he replies. Memory and gym check-ins are stored in Supabase.
+The 3D gym bro responds with streamed speech, gestures and lip-sync. He can remember preferences, acknowledge a changed workout and follow up on self-reported plans. Final voice and physical-phone testing is in progress.
 
 ## Demo
 
 1. Open the app. He waves and greets you based on your streak.
-2. Tap the mic (or hold Space) and say something like "Bhai, aaj gym jaane ka mann nahi hai".
+2. Tap the mic, hold Space, or select a conversation starter. Try "आज chest मारेंगे", then switch to back.
 3. He answers in your language with a gesture (flex, squat, facepalm and others) and lip-syncs.
-4. Tap "Make a promise", pick a focus and time, and tap "Remind me" for a calendar reminder. Come back later: he asks whether you went, and "I went!" logs it with a cheer. Rest days keep your streak.
-5. "Bro's notes on you" shows what he remembered from the chat.
+4. Open "Plan & progress" to optionally plan, check in or set a calendar reminder.
+5. "Bro's notes on you" shows saved notes and lets you correct a preference.
 6. "Forget me" clears everything.
 
 ## Setup
@@ -31,6 +31,14 @@ Set `SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `SESSION_SECRET` in `.env.local` (
 
 Memory is tied to one browser through a signed cookie. Clearing cookies or switching devices starts fresh. Users can view what is remembered, opt in to health details, and delete everything with "Forget me".
 
+### Public demo and judge access
+
+Production reserves budget in hosted Postgres before calling Sarvam. Apply the budget migration before enabling voice. Public sessions get six reply attempts and share a cumulative 200-credit reservation ceiling.
+
+Set the server-only `JUDGE_ACCESS_CODE` to a randomly generated code with at least 32 characters. Share the code privately and direct judges to `/judge`. Successful entry grants one hour of access bound to the current browser session, with 30 reply attempts. Judges can use the shared counter up to 250 credits, preserving 50 credits above the public ceiling. `VOICE_BUDGET_MILLI_CREDITS` and `JUDGE_BUDGET_MILLI_CREDITS` configure those ceilings in thousandths of a credit.
+
+Reservations include conservative allowances for speech and memory extraction and remain counted after failures. They track admitted usage rather than the exact provider bill. Clearing cookies resets a browser's session allowance. The shared budget persists.
+
 ## Commands
 
 | Command                                | Purpose                                            |
@@ -50,7 +58,7 @@ Smoke tests are opt-in. `smoke:sarvam` makes 3 requests (chat, TTS, STT) and wri
 ## Layout
 
 ```
-src/app/                 Next.js App Router (placeholder screen)
+src/app/                 Voice UI, private judge access and API routes
 src/lib/config/env.ts    Server-only env validation (zod)
 src/lib/sarvam/          stt.ts, chat.ts, tts.ts, shared http.ts and errors.ts
 src/lib/character/       Character system prompt

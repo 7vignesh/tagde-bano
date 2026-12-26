@@ -14,6 +14,7 @@
     "format:check": "prettier --check .",
     "check": "bun run lint && bun run typecheck && bun run format:check && bun run test",
     "smoke:chat": "bun run scripts/smoke.ts chat",
+    "smoke:p1": "bun run scripts/smoke.ts p1",
     "smoke:tts": "bun run scripts/smoke.ts tts",
     "smoke:stt": "bun run scripts/smoke.ts stt",
     "smoke:sarvam": "bun run scripts/smoke.ts all",

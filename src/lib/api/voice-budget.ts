@@ -1,5 +1,6 @@
 import { ensureSession, setSessionCookie } from "@/lib/session-http";
 import { tryLoadStore } from "@/lib/store/context";
+import { hasJudgeAccess } from "@/lib/judge-access";
 
 export const VOICE_BUDGET_ERROR = "voice_budget";
 
@@ -24,13 +25,24 @@ export async function admitVoice(request: Request, lane: Lane, cost: number): Pr
   if (process.env.NODE_ENV !== "production" && !configured)
     return { allowed: true, withSession: (response) => response };
 
-  const budget = configured ? Number(configured) : 200_000;
+  const publicBudget = configured ? Number(configured) : 200_000;
   const context = tryLoadStore();
   let withSession: Admission["withSession"] = (response) => response;
   try {
-    if (!context || !Number.isSafeInteger(budget) || budget <= 0 || budget > 2_147_483_647)
+    if (
+      !context ||
+      !Number.isSafeInteger(publicBudget) ||
+      publicBudget <= 0 ||
+      publicBudget > 2_147_483_647
+    )
       return { allowed: false, withSession };
     const session = ensureSession(request, context.config.sessionSecret);
+    const judge = hasJudgeAccess(request, context.config.sessionSecret);
+    const budget = judge
+      ? Number(process.env.JUDGE_BUDGET_MILLI_CREDITS?.trim() || 250_000)
+      : publicBudget;
+    if (!Number.isSafeInteger(budget) || budget < publicBudget || budget > 2_147_483_647)
+      return { allowed: false, withSession };
     if (session.newToken) {
       const token = session.newToken;
       withSession = (response) => setSessionCookie(response, token);
@@ -40,7 +52,7 @@ export async function admitVoice(request: Request, lane: Lane, cost: number): Pr
       lane,
       cost,
       budget,
-      limits[lane],
+      judge ? (lane === "recording" ? 40 : 30) : limits[lane],
     );
     return { allowed: result === "ok", session, withSession };
   } catch {

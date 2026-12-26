@@ -1,9 +1,10 @@
 /**
  * Opt-in live checks against Sarvam. Spends real credits, so it is never run
- * by tests, builds or dev. Usage: bun run scripts/smoke.ts <chat|tts|stt|all|hinglish>
+ * by tests, builds or dev. Usage: bun run scripts/smoke.ts <chat|tts|stt|all|hinglish|p1>
  *
  * Bounded usage: chat = 1 request, tts = 1, stt = 1, all = 3.
  * Hinglish makes up to two chat and four TTS requests with fixed test inputs.
+ * P1 makes up to six chat and twelve short TTS requests. Run only with approval.
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { loadSarvamConfig } from "@/lib/config/env";
@@ -21,7 +22,7 @@ const WAV_PATH = `${OUT_DIR}/tts.wav`;
 const PHRASE = "चलो भाई, आज जिम चलते हैं।";
 const EXPECTED = /gym|जिम/i;
 
-type Step = "chat" | "tts" | "stt" | "hinglish";
+type Step = "chat" | "tts" | "stt" | "hinglish" | "p1";
 const report: Record<string, unknown>[] = [];
 let failed = false;
 
@@ -114,7 +115,7 @@ async function smokeStt(audio?: Uint8Array) {
   });
 }
 
-async function smokeHinglish() {
+async function smokeHinglish(mode: "hinglish" | "p1" = "hinglish") {
   const config = loadSarvamConfig();
   const language = "hi-IN";
   const messages: ChatMessage[] = [];
@@ -122,10 +123,17 @@ async function smokeHinglish() {
     "भाई, आज chest मारेंगे। पहले कौन सी exercise करूँ?",
     "Actually, आज back करते हैं। शुरुआत किससे करूँ?",
   ];
+  if (mode === "p1")
+    prompts.push(
+      "वैसे नया phone कौन सा लूँ?",
+      "मैं beginner हूँ, आज हल्के workout से शुरू करना चाहता हूँ।",
+      "कल शाम सात बजे gym जाने का plan है।",
+      "I finished my first workout today. Can we chat in English now?",
+    );
   await mkdir(OUT_DIR, { recursive: true });
   for (const [index, content] of prompts.entries()) {
     messages.push({ role: "user", content });
-    const result = await run("hinglish", async () => {
+    const result = await run(mode, async () => {
       const started = performance.now();
       const reply = new ReplyStream();
       let firstTextMs: number | undefined;
@@ -157,7 +165,7 @@ async function smokeHinglish() {
       if (!audio.length) throw new Error("Empty reply");
       const files = await Promise.all(
         audio.map(async (clip, sentence) => {
-          const file = `${OUT_DIR}/hinglish-${index + 1}-${sentence + 1}.mp3`;
+          const file = `${OUT_DIR}/${mode}-${index + 1}-${sentence + 1}.mp3`;
           await writeFile(file, clip.bytes);
           return file;
         }),
@@ -188,12 +196,13 @@ try {
   else if (target === "tts") await smokeTts();
   else if (target === "stt") await smokeStt();
   else if (target === "hinglish") await smokeHinglish();
+  else if (target === "p1") await smokeHinglish("p1");
   else if (target === "all") {
     await smokeChat();
     const audio = await smokeTts();
     if (audio) await smokeStt(audio);
   } else {
-    console.error("Usage: bun run scripts/smoke.ts <chat|tts|stt|all|hinglish>");
+    console.error("Usage: bun run scripts/smoke.ts <chat|tts|stt|all|hinglish|p1>");
     process.exit(2);
   }
 } catch (e) {

@@ -18,7 +18,7 @@ import {
   type Habit,
   type MeState,
 } from "@/lib/voice/client";
-import { meterFor, type LevelMeter } from "@/lib/voice/level-meter";
+import { meterFor, monitorRecording, type LevelMeter } from "@/lib/voice/level-meter";
 import { ReplyStreamError, streamReply } from "@/lib/voice/reply-stream-client";
 
 type Phase = "idle" | "recording" | "thinking" | "speaking";
@@ -26,14 +26,14 @@ type Phase = "idle" | "recording" | "thinking" | "speaking";
 const LABEL: Record<Phase, string> = {
   idle: "Tap the mic to talk",
   recording: "Listening... tap again when you're done",
-  thinking: "Thinking...",
+  thinking: "Thinking… tap to cancel",
   speaking: "Tap to interrupt and talk",
 };
 
 const MIC_LABEL: Record<Phase, string> = {
   idle: "Start talking",
   recording: "Stop and send",
-  thinking: "Thinking",
+  thinking: "Cancel reply",
   speaking: "Interrupt",
 };
 
@@ -47,6 +47,8 @@ export function VoiceChat() {
   const [error, setError] = useState<string>();
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const recorder = useRef<MediaRecorder>(undefined);
+  const recordingMonitor = useRef<ReturnType<typeof monitorRecording>>(undefined);
+  const mounted = useRef(true);
   const recordingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const abort = useRef<AbortController>(undefined);
   const audioEl = useRef<HTMLAudioElement>(undefined);
@@ -77,6 +79,13 @@ export function VoiceChat() {
   );
 
   useEffect(() => {
+    let preferred: LanguageCode = language;
+    try {
+      const stored = localStorage.getItem("tagde-language");
+      if (stored && Object.hasOwn(LANGUAGES, stored)) preferred = stored as LanguageCode;
+    } catch {
+      // Conversation still works when browser storage is unavailable.
+    }
     void getMe()
       .then((state) => {
         setMe(state);
@@ -85,7 +94,10 @@ export function VoiceChat() {
       .catch(() => null)
       .then((habit) =>
         // Day-of-year seed: the line changes daily but not on every render.
-        setGreeting(pickGreeting(habit, language, Math.floor(Date.now() / 86_400_000))),
+        {
+          setLanguage(preferred);
+          setGreeting(pickGreeting(habit, preferred, Math.floor(Date.now() / 86_400_000)));
+        },
       );
     // Greeting is picked once per visit, for the language at load time.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -100,9 +112,12 @@ export function VoiceChat() {
     audioUrl.current = undefined;
   }
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       abort.current?.abort();
+      recordingMonitor.current?.close();
       clearTimeout(recordingTimer.current);
       stopPlayback();
       const rec = recorder.current;
@@ -111,9 +126,8 @@ export function VoiceChat() {
         rec.stream.getTracks().forEach((t) => t.stop());
         rec.stop();
       }
-    },
-    [],
-  );
+    };
+  }, []);
 
   const onMicRef = useRef<() => void>(() => {});
   useEffect(() => {
@@ -160,9 +174,15 @@ export function VoiceChat() {
     }
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
     } catch {
       setError("Microphone access was blocked. Allow it in the browser and try again.");
+      return;
+    }
+    if (!mounted.current) {
+      stream.getTracks().forEach((track) => track.stop());
       return;
     }
     const chunks: Blob[] = [];
@@ -182,14 +202,19 @@ export function VoiceChat() {
       clearTimeout(recordingTimer.current);
       recorder.current = undefined;
       stream.getTracks().forEach((t) => t.stop());
+      const heardSound = recordingMonitor.current?.heardSound() ?? true;
+      recordingMonitor.current?.close();
+      recordingMonitor.current = undefined;
+      if (!mounted.current) return;
       const audio = new Blob(chunks, { type: rec.mimeType });
-      if (audio.size) void respond(audio);
+      if (audio.size && heardSound) void respond(audio);
       else {
         setPhase("idle");
         setError("I didn't catch that. Try the mic again.");
       }
     };
     recorder.current = rec;
+    recordingMonitor.current = monitorRecording(stream);
     recordingTimer.current = setTimeout(() => {
       if (rec.state === "recording") rec.stop();
     }, MAX_RECORDING_MS);
@@ -263,7 +288,7 @@ export function VoiceChat() {
         const { text, audio } = clips[i];
         said = said ? `${said} ${text}` : text;
         setTurns([...history, { role: "assistant", content: said }]);
-        await play(audio, signal);
+        if (!(await play(audio, signal))) return;
         if (signal.aborted) return;
       }
     };
@@ -286,12 +311,13 @@ export function VoiceChat() {
     }
   }
 
-  function play(blob: Blob, signal: AbortSignal): Promise<void> {
+  function play(blob: Blob, signal: AbortSignal): Promise<boolean> {
     return new Promise((resolve) => {
-      if (signal.aborted) return resolve();
+      if (signal.aborted) return resolve(false);
+      let completed = false;
       const finish = () => {
         signal.removeEventListener("abort", finish);
-        resolve();
+        resolve(completed);
       };
       signal.addEventListener("abort", finish, { once: true });
       stopPlayback();
@@ -300,7 +326,10 @@ export function VoiceChat() {
       audioUrl.current = url;
       audioEl.current = el;
       meter.current = meterFor(el);
-      el.onended = finish;
+      el.onended = () => {
+        completed = true;
+        finish();
+      };
       el.onerror = () => {
         if (!signal.aborted) setError("Could not play the audio.");
         finish();
@@ -330,7 +359,7 @@ export function VoiceChat() {
       if (recorder.current?.state === "recording") recorder.current.stop();
       return;
     }
-    if (phase === "speaking") {
+    if (phase === "speaking" || phase === "thinking") {
       abort.current?.abort();
       abort.current = undefined;
       stopPlayback();
@@ -381,7 +410,19 @@ export function VoiceChat() {
               className="gym-select"
               value={language}
               disabled={phase !== "idle"}
-              onChange={(e) => setLanguage(e.target.value as LanguageCode)}
+              onChange={(e) => {
+                const selected = e.target.value as LanguageCode;
+                setLanguage(selected);
+                if (!turns.length)
+                  setGreeting(
+                    pickGreeting(me?.habit, selected, Math.floor(Date.now() / 86_400_000)),
+                  );
+                try {
+                  localStorage.setItem("tagde-language", selected);
+                } catch {
+                  // The current conversation can use the selected language.
+                }
+              }}
             >
               {Object.entries(LANGUAGES).map(([code, name]) => (
                 <option key={code} value={code}>
@@ -431,7 +472,6 @@ export function VoiceChat() {
           <button
             type="button"
             onClick={onMic}
-            disabled={phase === "thinking"}
             aria-pressed={phase === "recording"}
             aria-label={MIC_LABEL[phase]}
             className="gym-mic"
@@ -461,7 +501,7 @@ export function VoiceChat() {
           {me?.enabled && phase === "idle" && (
             <div className="gym-extras">
               {me.habit && (
-                <details>
+                <details name="gym-tools">
                   <summary>Plan &amp; progress</summary>
                   <CommitmentCard habit={me.habit} onHabit={onHabit} onCheckedIn={onCheckedIn} />
                 </details>

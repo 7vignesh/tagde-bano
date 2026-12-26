@@ -226,3 +226,20 @@ body {
 .gym-extras > details > aside {
   margin-inline: auto;
 }
+
+.gym-extras > details[open] > div {
+  position: absolute;
+  z-index: 20;
+  inset-inline: 0;
+  bottom: calc(100% + 0.5rem);
+  width: 100%;
+  max-height: min(32dvh, 22rem);
+  overflow-y: auto;
+  border: 1px solid var(--gym-line);
+  border-radius: 1rem;
+  background: var(--gym-ink);
+}
+
+#stage-occluder {
+  position: relative;
+}

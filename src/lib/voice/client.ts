@@ -131,6 +131,16 @@ export async function setHealthConsent(healthConsent: boolean): Promise<void> {
   );
 }
 
+export async function updateMemory(memoryId: number, content: string): Promise<void> {
+  await ensureOk(
+    await fetch("/api/me", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ memoryId, content }),
+    }),
+  );
+}
+
 export async function forgetMe(): Promise<void> {
   await ensureOk(await fetch("/api/me", { method: "DELETE" }));
 }

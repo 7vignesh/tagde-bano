@@ -203,6 +203,19 @@ export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
       await scoped("DELETE", "memories", profileId);
     },
 
+    async updateMemory(
+      profileId: string,
+      id: number,
+      content: string,
+      category: MemoryCategory,
+    ): Promise<void> {
+      await scoped("PATCH", "memories", profileId, {
+        query: { id: `eq.${id}` },
+        body: { content, category },
+        prefer: "return=minimal",
+      });
+    },
+
     /** One visit per local date: a second call for the same date is a no-op. */
     /** Sets the plan for a date, replacing any earlier one (rescheduling). */
     async setPlan(profileId: string, plan: Plan): Promise<void> {

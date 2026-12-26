@@ -77,7 +77,17 @@ export const test = base.extend<{ api: MockState }>({
     await page.route("**/api/me*", async (route) => {
       const req = route.request();
       if (req.method() === "PATCH") {
-        state.me.healthConsent = (req.postDataJSON() as { healthConsent: boolean }).healthConsent;
+        const body = req.postDataJSON();
+        if ("memoryId" in body) {
+          const note = state.me.memories.find((item) => item.id === body.memoryId);
+          if (!note)
+            return route.fulfill({ status: 400, json: { error: { message: "Note unavailable" } } });
+          note.content = body.content;
+          return route.fulfill({ json: { updated: true } });
+        }
+        state.me.healthConsent = body.healthConsent;
+        if (!state.me.healthConsent)
+          state.me.memories = state.me.memories.filter((item) => item.category !== "health");
         return route.fulfill({ json: { healthConsent: state.me.healthConsent } });
       }
       if (req.method() === "DELETE") {

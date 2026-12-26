@@ -78,6 +78,42 @@ const profileFilters = () =>
     .map((u) => u.searchParams.get("id") ?? u.searchParams.get("profile_id"))
     .filter(Boolean);
 
+describe("correcting remembered preferences", () => {
+  it("updates only the signed profile's selected note", async () => {
+    const response = await patchMe(
+      req("PATCH", { memoryId: 1, content: "Trains at 7pm" }, cookieFor(ME)),
+    );
+    expect(response.status).toBe(200);
+    const update = calls.find((call) => call.init.method === "PATCH");
+    const url = new URL(update!.url);
+    expect(url.searchParams.get("profile_id")).toBe(`eq.${ME}`);
+    expect(url.searchParams.get("id")).toBe("eq.1");
+    expect(JSON.parse(update!.init.body as string)).toEqual({
+      content: "Trains at 7pm",
+      category: "general",
+    });
+  });
+
+  it("refuses a missing note or health details without consent", async () => {
+    expect(
+      (await patchMe(req("PATCH", { memoryId: 99, content: "Changed time" }, cookieFor(ME))))
+        .status,
+    ).toBe(400);
+    expect(
+      (
+        await patchMe(
+          req(
+            "PATCH",
+            { memoryId: 1, content: "Recovering from a shoulder injury" },
+            cookieFor(ME),
+          ),
+        )
+      ).status,
+    ).toBe(400);
+    expect(calls.some((call) => call.init.method === "PATCH")).toBe(false);
+  });
+});
+
 describe("session cookie", () => {
   it("issues a signed, HttpOnly, SameSite=Lax cookie on first chat", async () => {
     const res = await chatRoute(req("POST", chatBody));

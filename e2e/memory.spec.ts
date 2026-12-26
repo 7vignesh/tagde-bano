@@ -1,6 +1,31 @@
 import { expect, ready, test } from "./fixtures";
 
 test.describe("memory and accountability", () => {
+  test("corrects a saved preference and retains it after reload", async ({ page, api }) => {
+    api.me.memories = [{ id: 1, content: "Trains at 7am", category: "general" }];
+    await page.goto("/");
+    await ready(page);
+    await page.getByText("Bro's notes on you").click();
+    await expect(
+      page.getByRole("button", { name: "Correct note: Trains at 7am" }),
+    ).toBeInViewport();
+    await page.getByRole("button", { name: "Correct note: Trains at 7am" }).click();
+    await page.getByRole("textbox", { name: "Remembered note", exact: true }).fill("Trains at 7pm");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByRole("list", { name: "Things Tagde Bano remembers" })).toContainText(
+      "Trains at 7pm",
+    );
+    await page.reload();
+    await ready(page);
+    await page.getByText("Bro's notes on you").click();
+    await expect(page.getByRole("list", { name: "Things Tagde Bano remembers" })).toContainText(
+      "Trains at 7pm",
+    );
+    await expect(page.getByRole("list", { name: "Things Tagde Bano remembers" })).not.toContainText(
+      "7am",
+    );
+  });
+
   test("greets a returning user by streak and shows the badge", async ({ page, api }) => {
     api.visits = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24"];
     api.me.memories = [{ id: 1, content: "Trains after office", category: "general" }];

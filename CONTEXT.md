@@ -36,18 +36,25 @@ Direction: premium character-first experience, larger expressive original mascot
 
 First-minute flow: greet, offer chest day/form tips/gym banter, allow tap or speech, generate real Sarvam replies, then offer a contextual follow-up such as asking about back instead. No fake scripted AI results. Make memory discoverable without a dashboard. Localize prompts for supported languages and keep accessible keyboard controls.
 
-## Pending GitHub PR
+## Current implementation and verification
 
-https://github.com/7vignesh/tagde-bano/pull/1 — draft branch ux/voice-first, edits VoiceChat.tsx: tappable starters through existing streaming/fallback path, darker captions, collapsible plan, companion tagline. Five isolated prompt checks were reported; full Bun checks, browser and visual review were NOT performed in cloud. No 3D changes. Inspect current PR status and diff before integrating. Review concurrency, audio interruption, localization, disclosure accessibility, and update affected tests. Do not blindly merge or overwrite local work.
+PR #1 was merged into main at 599cee7. It includes the scene redesign, localized starters, conversational personality, chest-to-back callback, interruption, and the shared voice budget. The budget migration is applied to hosted Supabase. Public voice defaults to a cumulative 200-credit reservation ceiling and six reply attempts per session.
+
+The P0/P1 follow-up adds private judge access at /judge, up to 30 replies per session for one hour, and a shared 250-credit ceiling. This preserves a 50-credit reserve above the public ceiling. Configure JUDGE_ACCESS_CODE with a random value of at least 32 characters to enable access. These are conservative credit reservations, not a provider billing ledger.
+
+Voice can cancel a pending reply, reject an effectively silent recording, and request browser echo cancellation and noise suppression. Captions follow playback. Language choice persists across reloads. Saved notes can be corrected from the memory panel, with profile scoping and health-consent checks.
+
+Hosted memory was verified using a dedicated temporary profile through save, correction on a fresh request, session isolation, and health-consent revocation. The test profile was deleted. Existing hosted profiles were left untouched.
+
+The latest approved live chest-to-back run made two chat calls and four speech clips. Its second reply mentioned chest before helping with back. First playable clips were ready in 947 ms and 701 ms from typed input. Estimated cost was 0.47 credits. Full microphone latency, actual phone/Safari behavior, broader live language quality, and final user visual approval remain pending.
 
 ## Next session
 
-1. Inspect git status, branch, latest commits, AGENTS.md and roadmap. Fetch PR branch; review before integrating.
-2. Run Bun checks/build and browser tests locally. Review desktop/mobile screenshots and real interactions (live API calls only with approval).
-3. Refine UX and character art direction, preserve working voice/memory/plan flows. Get user feedback before further redesign.
-4. Production readiness: API abuse/rate limits, secrets, HTTPS mic, mobile compatibility (Safari MP4 not previously verified), error handling and privacy.
-5. Deploy only with approval; prepare short demo and hackathon submission. No confirmed public deployment yet.
+1. Finish the bounded live conversational and voice evaluation after explicit approval.
+2. Have the user assess pronunciation, delivery, and the current character, and verify recording on an actual phone.
+3. Keep deployment on hold. The user's intended hosting provider is Vercel.
+4. Prepare the recorded demo and submission after building and verification are approved.
 
 ## Working preferences
 
-Keep the product simple, technically reliable, useful and funny. Avoid feature bloat. User wants concise agent reports (under 150 words normally), including changes, tests, blockers and commit hash. Use Bun, verify before commit/push, and ask before hosted migrations, live calls or deployment. Update this handoff when major decisions change.
+Keep the product simple, technically reliable, useful and funny. Avoid feature bloat. Commit directly to main with clear messages. User wants concise reports (under 150 words normally), including changes, tests, blockers and commit hash. Use Bun, verify before commit/push, and ask before hosted migrations, live calls or deployment. Update this handoff when major decisions change.
