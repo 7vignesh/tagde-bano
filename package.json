@@ -18,6 +18,7 @@
     "smoke:tts": "bun run scripts/smoke.ts tts",
     "smoke:stt": "bun run scripts/smoke.ts stt",
     "smoke:sarvam": "bun run scripts/smoke.ts all",
+    "smoke:eval": "bun run scripts/smoke.ts eval",
     "test:e2e": "playwright test"
   },
   "dependencies": {

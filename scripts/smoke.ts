@@ -2,10 +2,12 @@
  * Opt-in live checks against Sarvam. Spends real credits, so it is never run
  * by tests, builds or dev. Usage: bun run scripts/smoke.ts <chat|tts|stt|all|hinglish|p1>
  *
+ * `eval` is the browser-driven live evaluation (see scripts/smoke-eval.ts). It needs EVAL_APPROVED=1.
  * Bounded usage: chat = 1 request, tts = 1, stt = 1, all = 3.
  * Hinglish makes up to two chat and four TTS requests with fixed test inputs.
  * P1 makes up to six chat and twelve short TTS requests. Run only with approval.
  */
+import { spawnSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { loadSarvamConfig } from "@/lib/config/env";
 import { SarvamError } from "@/lib/sarvam/errors";
@@ -197,12 +199,16 @@ try {
   else if (target === "stt") await smokeStt();
   else if (target === "hinglish") await smokeHinglish();
   else if (target === "p1") await smokeHinglish("p1");
-  else if (target === "all") {
+  else if (target === "eval") {
+    // Playwright cannot attach under Bun on Windows, so the browser driver runs in Node.
+    const run = spawnSync("node", ["scripts/smoke-eval.ts"], { stdio: "inherit" });
+    process.exit(run.status ?? 1);
+  } else if (target === "all") {
     await smokeChat();
     const audio = await smokeTts();
     if (audio) await smokeStt(audio);
   } else {
-    console.error("Usage: bun run scripts/smoke.ts <chat|tts|stt|all|hinglish|p1>");
+    console.error("Usage: bun run scripts/smoke.ts <chat|tts|stt|all|hinglish|p1|eval>");
     process.exit(2);
   }
 } catch (e) {
