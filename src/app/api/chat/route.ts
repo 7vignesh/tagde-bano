@@ -1,7 +1,7 @@
 import { chatBodySchema, prepareChatTurn } from "@/lib/api/chat-turn";
 import { errorResponse, invalidRequest } from "@/lib/api/respond";
 import { admitVoice, voiceBudgetResponse, voiceCost } from "@/lib/api/voice-budget";
-import { parseReplyGesture } from "@/lib/character/gestures";
+import { fitGesture, parseReplyGesture } from "@/lib/character/gestures";
 import { trimForSpeech } from "@/lib/character/reply";
 import { chat } from "@/lib/sarvam/chat";
 import { SarvamError } from "@/lib/sarvam/errors";
@@ -32,6 +32,7 @@ export async function POST(request: Request): Promise<Response> {
     ).reply;
     ({ gesture, text: reply } = parseReplyGesture(raw));
     reply = trimForSpeech(reply);
+    gesture = fitGesture(gesture, turn.messages[turn.messages.length - 1].content);
   } catch (e) {
     return admission.withSession(errorResponse(e));
   }

@@ -39,6 +39,13 @@ export async function rememberTurn(
     }
   }
 
+  // A correction removes the note it replaces, so stale and corrected facts never coexist.
+  const corrected = new Set(extraction.replaces.map((text) => text.trim().toLowerCase()));
+  const stale = turn.state.memories
+    .filter((m) => corrected.has(m.content.trim().toLowerCase()))
+    .map((m) => m.id);
+  if (stale.length) await deps.store.deleteMemories(turn.profileId, stale);
+
   const facts = extraction.facts
     .filter((f) => !f.health || healthConsent)
     .map((f) => ({

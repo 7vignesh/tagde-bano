@@ -203,6 +203,13 @@ export function createStore(config: StoreConfig, fetchImpl?: FetchLike) {
       await scoped("DELETE", "memories", profileId);
     },
 
+    /** Removes specific notes the user corrected. Still filtered to the caller's profile. */
+    async deleteMemories(profileId: string, ids: number[]): Promise<void> {
+      const safe = ids.filter((id) => Number.isSafeInteger(id) && id > 0);
+      if (safe.length === 0) return;
+      await scoped("DELETE", "memories", profileId, { query: { id: `in.(${safe.join(",")})` } });
+    },
+
     async updateMemory(
       profileId: string,
       id: number,

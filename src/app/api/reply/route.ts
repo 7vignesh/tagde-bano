@@ -1,6 +1,7 @@
 import { chatBodySchema, prepareChatTurn } from "@/lib/api/chat-turn";
 import { errorResponse, invalidRequest, publicError } from "@/lib/api/respond";
 import { admitVoice, voiceBudgetResponse, voiceCost } from "@/lib/api/voice-budget";
+import { fitGesture } from "@/lib/character/gestures";
 import { ReplyStream } from "@/lib/character/reply-stream";
 import { chatStream } from "@/lib/sarvam/chat-stream";
 import { SarvamError } from "@/lib/sarvam/errors";
@@ -69,6 +70,7 @@ export async function POST(request: Request): Promise<Response> {
         if (!signal.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(e)}\n`));
       };
       const reply = new ReplyStream();
+      const userText = turn.messages[turn.messages.length - 1].content;
       const spoken: string[] = [];
       let sentGesture = false;
       let sentCount = 0;
@@ -94,7 +96,7 @@ export async function POST(request: Request): Promise<Response> {
       const queue = (sentences: string[]) => {
         if (sentences.length && !sentGesture) {
           sentGesture = true;
-          send({ type: "gesture", gesture: reply.gesture });
+          send({ type: "gesture", gesture: fitGesture(reply.gesture, userText) });
         }
         for (const text of sentences) {
           const index = spoken.length;

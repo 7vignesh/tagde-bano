@@ -6,14 +6,18 @@ import { looksHealthRelated } from "./health";
 
 export interface Extraction {
   facts: { content: string; health: boolean }[];
+  /** Known notes, quoted exactly, that the user corrected or contradicted in this turn. */
+  replaces: string[];
   /** Whether the user said they went to the gym, and on which local day. */
   wentToGym: "today" | "yesterday" | "none";
 }
 
 const SYSTEM = `You extract durable notes about a user from one turn of a voice chat with a gym-buddy character. Output only one JSON object, no prose, no code fences:
-{"facts":[{"text":"...","health":false}],"went_to_gym":"none"}
+{"facts":[{"text":"...","health":false}],"replaces":[],"went_to_gym":"none"}
 
-facts: at most 3 new, lasting facts useful for encouraging the user to exercise later. Examples: preferred workout time, work schedule, goals, gym name, favourite exercise, what makes them skip. Write each in short plain English, third person, under 15 words, for example "Works night shifts". Skip greetings, jokes, moods of the moment and anything already in the known notes. Set "health": true for anything about injuries, pain, illness, medical conditions, medication, pregnancy, disability or mental health. If nothing qualifies, return an empty list.
+facts: at most 3 new, lasting facts useful for encouraging the user to exercise later. Examples: preferred workout time, work schedule, goals, gym name, favourite exercise, what makes them skip. Write each in short plain English, third person, under 15 words, for example "Works night shifts". Skip greetings, jokes, moods of the moment and anything already in the known notes. Set "health": true for anything about injuries, pain, illness, medical conditions, medication, pregnancy, disability or mental health. If nothing qualifies, return an empty list. Only record what the user says about themselves: never the character's suggestions, a one-off event of the day, or requests unrelated to fitness. Do not restate a known note in other words.
+
+replaces: when the user corrects or contradicts a known note (for example, mornings never work for them), copy that known note exactly here and put the corrected fact in facts. Otherwise an empty list.
 
 went_to_gym: "today" only if the user clearly says they went to the gym or finished a workout today. "yesterday" if they clearly say they went yesterday. Otherwise "none". Plans, intentions and jokes are "none".`;
 
@@ -22,10 +26,11 @@ const outputSchema = z.object({
     .array(z.object({ text: z.string().trim().min(1).max(200), health: z.boolean().optional() }))
     .max(10)
     .default([]),
+  replaces: z.array(z.string().trim().min(1).max(200)).max(10).catch([]).default([]),
   went_to_gym: z.enum(["today", "yesterday", "none"]).catch("none").default("none"),
 });
 
-const EMPTY: Extraction = { facts: [], wentToGym: "none" };
+const EMPTY: Extraction = { facts: [], replaces: [], wentToGym: "none" };
 
 /** Parses model output. Anything malformed yields an empty extraction. */
 export function parseExtraction(raw: string): Extraction {
@@ -46,6 +51,7 @@ export function parseExtraction(raw: string): Extraction {
       // The keyword check is a backstop in case the model mislabels health details.
       health: f.health === true || looksHealthRelated(f.text),
     })),
+    replaces: parsed.data.replaces,
     wentToGym: parsed.data.went_to_gym,
   };
 }

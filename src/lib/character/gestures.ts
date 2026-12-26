@@ -1,3 +1,5 @@
+import { looksHealthRelated } from "@/lib/memory/health";
+
 /**
  * Body language the character can perform. The chat model picks one per reply
  * by starting it with a tag such as "[flex]". The server strips the tag so it
@@ -50,4 +52,12 @@ export function parseReplyGesture(raw: string): { gesture: Gesture; text: string
   return { gesture: gesture ?? DEFAULT, text };
 }
 
-export const GESTURE_PROMPT = `Body language: the user sees you as an animated character in a gym. Start every reply with exactly one tag that fits it, then the spoken words. Tags: [talk] normal, [flex] showing off or hyping, [cheer] celebrating a win or a gym visit, [point] calling them out or "you", [laugh] a joke, [nod] agreeing or supporting, [facepalm] mock disappointment, [squat] demonstrating a squat, [curl] demonstrating a bicep curl, [stretch] rest days, recovery or warming up. Use only these tags, only once, only at the start. Example: [point] Tu chal mere saath.`;
+export const GESTURE_PROMPT = `Body language: the user sees you as an animated character in a gym. Start every reply with exactly one tag that fits it, then the spoken words. Tags: [talk] normal, [flex] showing off or hyping, [cheer] celebrating a win or a gym visit, [point] calling them out or "you", [laugh] a joke, [nod] agreeing or supporting, [facepalm] mock disappointment, [squat] demonstrating a squat, [curl] demonstrating a bicep curl, [stretch] rest days, recovery or warming up. Use only these tags, only once, only at the start. Never use [laugh], [facepalm] or [point] when they mention pain, injury or illness. Example: [point] Tu chal mere saath.`;
+
+/** Mocking or teasing body language, never shown when the user mentions pain or illness. */
+const TEASING = new Set<Gesture>(["laugh", "facepalm", "point", "flex"]);
+
+/** Replaces a teasing gesture with a supportive nod when the user's message is about health. */
+export function fitGesture(gesture: Gesture, userText: string): Gesture {
+  return TEASING.has(gesture) && looksHealthRelated(userText) ? "nod" : gesture;
+}

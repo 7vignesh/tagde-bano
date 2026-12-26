@@ -14,6 +14,7 @@ describe("parseExtraction", () => {
       'Sure: {"facts":[{"text":"Trains after work","health":false}],"went_to_gym":"today"} ok';
     expect(parseExtraction(raw)).toEqual({
       facts: [{ content: "Trains after work", health: false }],
+      replaces: [],
       wentToGym: "today",
     });
   });
@@ -34,7 +35,18 @@ describe("parseExtraction", () => {
     ["wrong shape", '{"facts":"x"}'],
     ["empty", ""],
   ])("returns nothing for %s", (_n, raw) => {
-    expect(parseExtraction(raw)).toEqual({ facts: [], wentToGym: "none" });
+    expect(parseExtraction(raw)).toEqual({ facts: [], replaces: [], wentToGym: "none" });
+  });
+
+  it("reads corrected notes and ignores a malformed replaces field", () => {
+    expect(
+      parseExtraction('{"facts":[{"text":"Trains after 7 PM"}],"replaces":["Trains at 6 AM"]}')
+        .replaces,
+    ).toEqual(["Trains at 6 AM"]);
+    expect(parseExtraction('{"facts":[{"text":"x"}],"replaces":"oops"}')).toMatchObject({
+      facts: [{ content: "x" }],
+      replaces: [],
+    });
   });
 
   it("treats unknown check-in values as none", () => {
