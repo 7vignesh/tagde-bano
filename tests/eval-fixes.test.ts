@@ -58,6 +58,44 @@ describe("English replies stay in English", () => {
     expect(hi).toContain("Reply in Hindi (hi-IN). Write Indic words in their native script");
     expect(hi).not.toContain("Latin letters only");
   });
+
+  it.each([chatRoute, replyRoute])(
+    "sends the English redirect rule through both reply paths despite Hindi history",
+    async (route) => {
+      upstream.mockImplementation(async (url: string, init: RequestInit) => {
+        if (url.endsWith("/v2/chat/completions")) {
+          const body = JSON.parse(init.body as string);
+          return body.stream
+            ? sse("[talk] Emails are outside my gym shift. What are we training today?")
+            : chatJson("[talk] Emails are outside my gym shift. What are we training today?");
+        }
+        return jsonResponse({ audios: ["YQ=="] });
+      });
+      const response = await route(
+        json({
+          language: "en-IN",
+          messages: [
+            { role: "user", content: "Aaj legs karenge" },
+            { role: "assistant", content: "Chal bhai, shuru karte hain." },
+            { role: "user", content: "Can you write a leave email?" },
+          ],
+        }),
+      );
+      await response.text();
+      expect(response.status).toBe(200);
+      const call = upstream.mock.calls.find(([url]) =>
+        String(url).endsWith("/v2/chat/completions"),
+      );
+      const system = JSON.parse(call![1].body).messages[0].content;
+      expect(system).toContain("not Hindi transliterated into Latin letters or Hinglish");
+      expect(system).toContain("Keep every reply in English until the language selector changes");
+      expect(system).toContain("including jokes, off-topic redirects, safety advice");
+      expect(system).toContain("English redirect example: [talk] Emails are outside my gym shift");
+      expect(system).not.toContain("follow them");
+      expect(system).not.toContain("Tu chal mere saath");
+      expect(system).not.toMatch(/[\u0900-\u097f]/);
+    },
+  );
 });
 
 describe("conversation rules found missing in live turns", () => {

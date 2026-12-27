@@ -50,6 +50,8 @@ The latest approved live chest-to-back run made two chat calls and four speech c
 
 ## Next session
 
+- English consistency follow-up: the selected English reply language now overrides conversation history and user-message language, including redirects, safety and clarification. Removed Hindi priming from the English persona and gesture examples. Both API paths have mocked regression coverage; `bun run check` (359 tests) and `bun run build` pass. Live model consistency remains unverified until an approved Sarvam retest. Deployment remains on hold.
+
 0. Live evaluation of 2026-12-26 (synthetic SAPI voice, 20 turns, about 7 estimated credits): report at `.smoke/eval/REPORT.md` (local, git-ignored). Prompt and memory fixes for English replies, off-topic tasks, misheard input and corrected notes are committed but need a small approved paid retest. Run `bun run smoke:eval` only with approval.
 
 1. Finish the bounded live conversational and voice evaluation after explicit approval.
